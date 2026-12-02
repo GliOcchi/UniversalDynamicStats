@@ -262,15 +262,6 @@ function udsRows(record, reference)
 function udsSections(item, record)
 {
    var sections = ei.InvCard.udsOriginalSections.call(ei.InvCard,item,record);
-   for(var i = 0; i < sections.length; i++)
-   {
-      var section = sections[i];
-      if(section.sp && section.icon == "mf" + Number(item.makerIcon) && section.head == item.maker)
-      {
-         section.udsMakerChanges = ei.Stats.makerOf(record);
-         break;
-      }
-   }
    var candidate = udsSelectedUpgrade(record);
    if(candidate != undefined && candidate.udsDetached == "1")
    {
@@ -303,38 +294,6 @@ function udsSections(item, record)
       }
    }
    return sections;
-}
-// Keep the native wrapping and color only the manufacturer penalty lines.
-function udsDrawSections(clip, sections, x, y, scale, width, spec)
-{
-   var layout = ei.Sections.udsOriginalDrawIn.call(ei.Sections,clip,sections,x,y,scale,width,spec);
-   for(var i = 0; i < sections.length; i++)
-   {
-      var changes = sections[i].udsMakerChanges;
-      var field = clip["sp" + i];
-      if(changes == undefined || field == undefined)
-      {
-         continue;
-      }
-      var text = field.text;
-      var start = 0;
-      for(var j = 0; j < changes.length && start < text.length; j++)
-      {
-         var end = start;
-         while(end < text.length && text.charAt(end) != "\r" && text.charAt(end) != "\n")
-         {
-            end++;
-         }
-         if(changes[j].dv < 0 && end > start)
-         {
-            var format = new TextFormat();
-            format.color = ei.Card.tone(changes[j].dv);
-            field.setTextFormat(start,end,format);
-         }
-         start = end + (text.substr(end,2) == "\r\n" ? 2 : 1);
-      }
-   }
-   return layout;
 }
 function udsEffectSummary(text)
 {
@@ -369,14 +328,12 @@ if(ei.InvCard.udsOriginalRows == undefined)
 {
    ei.InvCard.udsOriginalRows = ei.InvCard.rowsFor;
    ei.InvCard.udsOriginalSections = ei.InvCard.sections;
-   ei.Sections.udsOriginalDrawIn = ei.Sections.drawIn;
    ei.Stats.udsOriginalMaker = ei.Stats.makerOf;
    ei.Config.udsOriginalCard = ei.Config.card;
    ei.InvMods.udsOriginalToggle = ei.InvMods.toggle;
    ei.InvData.udsOriginalRecord = ei.InvData.record;
    ei.InvCard.rowsFor = udsRows;
    ei.InvCard.sections = udsSections;
-   ei.Sections.drawIn = udsDrawSections;
    ei.Stats.makerOf = udsMaker;
    ei.Config.card = udsCard;
    ei.InvMods.toggle = udsToggle;

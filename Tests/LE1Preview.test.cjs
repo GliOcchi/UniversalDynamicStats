@@ -32,18 +32,8 @@ const card = {
     },
     sections: (item) => item.testSections ?? [{ head: "Attachment", text: "Description" }],
 };
-const renderedLayout = { h: 45 };
-const sections = {
-    drawIn(clip, entries) {
-        entries.forEach((entry, index) => {
-            clip[`sp${index}`] = { text: entry.text, setTextFormat: (...args) => clip.formats.push(args) };
-        });
-        return renderedLayout;
-    },
-};
 const root = {};
 const stats = {
-    makerOf: (record) => record?.makerChanges,
     rowsOf(record, reference) {
         compared = { record, reference };
         return [];
@@ -52,10 +42,7 @@ const stats = {
 const inventory = { EQUIPPED: -1, member: 0, slot: 1, kind: () => kind, record: () => equipped };
 const globals = vm.createContext({
     _root: root,
-    TextFormat: class {},
     ei: {
-        Card: { tone: (delta) => delta < 0 ? 0xff4444 : 0x44dd77 },
-        Sections: sections,
         InvMods: mods,
         InvCard: card,
         InvData: inventory,
@@ -260,20 +247,6 @@ const effectSummary = card.sections(inventory.equipped, equipped)[0];
 assert.equal(effectSummary.head, "Upgrade Effects");
 assert.equal(effectSummary.text, "Installed: +160 Shields\nSelected: -20% Purchase Price");
 mods.toggle(1);
-
-equipped = record("a", { makerChanges: [{ dv: -7 }, { dv: -30 }, { dv: -10 }, { dv: 15 }] });
-const negativeLines = ["Damage Protection -7%", "Shields -30", "Power Resistance -10%"];
-for (const newline of ["\n", "\r", "\r\n"]) {
-    const maker = { makerIcon: 1, maker: "Aldrin Labs", testSections: [
-        { icon: "mf1", head: "Aldrin Labs", text: [...negativeLines, "Shield Recharge +15/s"].join(newline), sp: true },
-        { icon: "mf1", head: "Aldrin Labs", text: "Manufacturer description" },
-        { icon: "pr1", head: "Upgrade", text: "-20% Recharge Delay", sp: true },
-    ] };
-    const clip = { formats: [] };
-    assert.equal(sections.drawIn(clip, card.sections(maker, equipped)), renderedLayout);
-    assert.deepEqual(clip.formats.map(([start, end, format]) => [clip.sp0.text.slice(start, end), format.color]),
-        negativeLines.map((line) => [line, 0xff4444]));
-}
 
 let draws = 0;
 card.root = {};
