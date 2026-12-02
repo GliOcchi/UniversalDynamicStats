@@ -7,15 +7,24 @@
 #include "InGameSettingsPixel.generated.h"
 #include <SPI.h>
 #include <cwctype>
+#include <cfloat>
+#include <imgui.h>
+#include <imgui_impl_dx11.h>
 #include <d3d11.h>
+#define DIRECTINPUT_VERSION 0x0800
+#include <dinput.h>
+#pragma comment(lib, "dxguid.lib")
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
 #include <windowsx.h>
+#include <commctrl.h>
+#pragma comment(lib, "comctl32.lib")
 #include <wrl/client.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <intrin.h>
 #include <cwchar>
 #include <memory>
 #include <mutex>
@@ -26,33 +35,41 @@ namespace uds {
 namespace {
 using Microsoft::WRL::ComPtr;
 struct Palette {
-    COLORREF border, background, header, divider, selection, row, text, accent, hint;
+    COLORREF accent, selection, title, background, surface, field, border, text, hint;
 };
-constexpr Palette le1Colors{RGB(69, 147, 193), RGB(8, 19, 36), RGB(19, 53, 77), RGB(49, 110, 152),
-    RGB(33, 84, 113), RGB(18, 45, 67), RGB(224, 241, 255), RGB(105, 224, 247), RGB(158, 198, 220)};
-constexpr Palette le2Colors{RGB(169, 103, 51), RGB(29, 18, 13), RGB(58, 32, 18), RGB(121, 68, 35),
-    RGB(88, 47, 24), RGB(48, 30, 21), RGB(246, 235, 225), RGB(255, 177, 100), RGB(216, 180, 151)};
-constexpr Palette le3Colors{RGB(63, 131, 179), RGB(9, 20, 43), RGB(14, 35, 67), RGB(52, 113, 153),
-    RGB(27, 67, 102), RGB(18, 42, 73), RGB(223, 245, 255), RGB(92, 207, 241), RGB(145, 190, 215)};
+constexpr Palette le1Colors{
+    RGB(137, 225, 244), RGB(25, 72, 101), RGB(17, 48, 74),
+    RGB(11, 20, 48), RGB(16, 34, 57), RGB(23, 57, 81),
+    RGB(36, 87, 117), RGB(227, 247, 255), RGB(159, 194, 219)};
+constexpr Palette le2Colors{
+    RGB(250, 183, 76), RGB(107, 41, 19), RGB(82, 26, 12),
+    RGB(29, 13, 10), RGB(45, 20, 13), RGB(67, 29, 17),
+    RGB(119, 60, 35), RGB(255, 239, 225), RGB(213, 177, 151)};
+constexpr Palette le3Colors{
+    RGB(172, 245, 254), RGB(5, 81, 109), RGB(8, 43, 73),
+    RGB(7, 15, 35), RGB(6, 28, 54), RGB(9, 47, 75),
+    RGB(24, 91, 124), RGB(229, 249, 255), RGB(154, 197, 219)};
 Palette colors = le1Colors;
-constexpr int firstRowY = 45, rowHeight = 34, panelWidth = 372;
-constexpr int footerInset = 13, footerFontHeight = -15, footerHeight = 60;
+constexpr int firstRowY = 42, rowHeight = 31, rowBodyHeight = 28, panelWidth = 440;
+constexpr int rowInset = 9, footerInset = 13, footerFontHeight = -15, footerHeight = 60;
 constexpr int panelHeight = firstRowY + rowHeight * asi_menu::shownRows + footerHeight;
 constexpr int settingsPage = -2;
 constexpr const wchar_t* settingLabels[]{
     L"Open / close menu", L"Move selection", L"Select / change", L"Back", L"Close"
 };
-constexpr int headerIconSize = 24;
-constexpr int headerIconX = panelWidth - headerIconSize - 11;
-constexpr RECT headerTitleArea{13, 2, headerIconX - 4, 37};
-constexpr int providerTitleRight = panelWidth - 36;
+constexpr int headerIconSize = 18;
+constexpr int headerIconX = panelWidth - 60;
+constexpr RECT backButton{8, 7, 31, 30};
+constexpr RECT closeButton{panelWidth - 32, 7, panelWidth - 9, 30};
+constexpr RECT headerTitleArea{40, 2, headerIconX - 8, 35};
+constexpr int providerTitleRight = panelWidth - 52;
 using Present = HRESULT (STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using Present1 = HRESULT (STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
 using CreateSwapChain = HRESULT (STDMETHODCALLTYPE*)(IDXGIFactory*, IUnknown*, DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**);
 using CreateSwapChainForHwnd = HRESULT (STDMETHODCALLTYPE*)(IDXGIFactory2*, IUnknown*, HWND,
     const DXGI_SWAP_CHAIN_DESC1*, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC*, IDXGIOutput*, IDXGISwapChain1**);
 
-enum class Action { None, Close, Back, Rebind };
+enum class Action { None, Close, Back, Rebind, SwitchPage };
 
 struct Menu {
     HWND game{};
@@ -62,6 +79,10 @@ struct Menu {
     bool visible{}, drawn{}, saving{}, error{}, capturing{}, shortcutArmed{};
     Action action{};
     SIZE frame{};
+    bool imguiDrawn{}, mousePress{}, rawCursor{}, ownsCursor{};
+    int wheel{}, requestedPage{};
+    unsigned session{};
+    POINT rawMotion{};
 
     const MenuProvider* provider() const {
         return nav.page >= 0 && static_cast<size_t>(nav.page) < providers.size() ? &providers[nav.page] : nullptr;
@@ -199,57 +220,93 @@ const wchar_t* selectedDescription(const Menu& menu) {
     return description.empty() ? L"Open this mod's settings." : description.c_str();
 }
 
+void paintCheckbox(HDC dc, int x, int y, bool checked) {
+    const auto border = checked ? colors.accent : colors.border;
+    fill(dc, {x, y, x + 16, y + 16}, border);
+    fill(dc, {x + 1, y + 1, x + 15, y + 15}, checked ? colors.selection : colors.background);
+    if (checked) {
+        const auto pen = GetStockObject(DC_PEN);
+        const auto previous = SelectObject(dc, pen);
+        const auto oldColor = SetDCPenColor(dc, colors.accent);
+        const POINT check[]{{x + 4, y + 8}, {x + 7, y + 11}, {x + 12, y + 5}};
+        Polyline(dc, check, ARRAYSIZE(check));
+        SetDCPenColor(dc, oldColor);
+        SelectObject(dc, previous);
+    }
+}
+
 void paint(HDC dc, const Menu& menu) {
     const auto pageHeight = menu.pageHeight();
     const auto* provider = menu.provider();
     fill(dc, {0, 0, panelWidth, pageHeight}, colors.border);
-    fill(dc, {2, 2, panelWidth - 2, pageHeight - 2}, colors.background);
-    fill(dc, {2, 2, panelWidth - 2, 38}, colors.header);
-    fill(dc, {2, 37, panelWidth - 2, 38}, colors.divider);
+    fill(dc, {1, 1, panelWidth - 1, pageHeight - 1}, colors.background);
+    fill(dc, {1, 1, panelWidth - 1, 36}, colors.title);
+    fill(dc, {1, 35, panelWidth - 1, 36}, colors.border);
     SetBkMode(dc, TRANSPARENT);
-    const auto title = CreateFontW(-22, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+    const auto title = CreateFontW(-18, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-    const auto body = CreateFontW(-17, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+    const auto body = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-    const auto footer = CreateFontW(footerFontHeight, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+    const auto footer = CreateFontW(footerFontHeight, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
     const auto initial = SelectObject(dc, title ? title : GetStockObject(DEFAULT_GUI_FONT));
+    auto titleArea = headerTitleArea;
+    if (menu.nav.page == -1) titleArea.left = footerInset;
+    else {
+        fill(dc, backButton, colors.field);
+        label(dc, L"‹", backButton, colors.text, DT_CENTER);
+    }
     providerLabel(dc, menu.settings() ? L"Settings" : provider ? provider->data.title : L"ASI Mod Settings",
-        headerTitleArea, footer);
+        titleArea, footer);
     if (const auto icon = gameHeaderIcon())
-        DrawIconEx(dc, headerIconX, 7, icon, headerIconSize, headerIconSize, 0, nullptr, DI_NORMAL);
+        DrawIconEx(dc, headerIconX, 9, icon, headerIconSize, headerIconSize, 0, nullptr, DI_NORMAL);
+    fill(dc, closeButton, colors.field);
+    label(dc, L"×", closeButton, colors.text, DT_CENTER);
     SelectObject(dc, body ? body : GetStockObject(DEFAULT_GUI_FONT));
+
     const auto first = menu.nav.firstVisible(menu.rowCount());
     const auto last = (std::min)(menu.rowCount(), first + asi_menu::shownRows);
     for (int row = first; row < last; ++row) {
         const long y = firstRowY + rowHeight * (row - first);
+        const long bottom = y + rowBodyHeight;
         const bool selected = menu.nav.selected == row;
-        fill(dc, {8, y, panelWidth - 8, y + 30}, selected ? colors.selection : colors.row);
-        if (selected) fill(dc, {8, y, 11, y + 30}, colors.accent);
-        const RECT text{17, y, panelWidth - 17, y + 30};
+        const bool option = provider && row < static_cast<int>(provider->data.count);
+        const bool toggle = option && !(provider->actions & (1u << row));
+        const bool close = provider && !option;
+        const bool button = !provider || !toggle;
+        if (selected || button)
+            fill(dc, {rowInset, y, panelWidth - rowInset, bottom}, selected ? colors.selection : colors.field);
+        if (selected) fill(dc, {rowInset, y, rowInset + 2, bottom}, colors.accent);
+        const RECT text{17, y, panelWidth - 18, bottom};
         if (menu.settings()) {
             label(dc, settingLabels[row], text, colors.text);
             if (row == 0) {
                 wchar_t key[40]{};
                 shortcutName(menu.shortcut, key);
-                label(dc, menu.capturing ? L"Press a key…" : key,
-                      {184, y, panelWidth - 17, y + 30}, colors.accent, DT_RIGHT | DT_END_ELLIPSIS);
+                const RECT keyBox{panelWidth - 134, y + 3, panelWidth - 15, bottom - 3};
+                fill(dc, keyBox, colors.background);
+                label(dc, menu.capturing ? L"Press a key…" : key, keyBox, colors.accent, DT_CENTER | DT_END_ELLIPSIS);
             }
         } else if (!provider) {
             const auto* name = row == static_cast<int>(menu.providers.size())
                 ? L"Settings" : menu.providers[row].data.title;
-            providerLabel(dc, name, {17, y, providerTitleRight, y + 30}, footer);
+            providerLabel(dc, name, {17, y, providerTitleRight, bottom}, footer);
+            label(dc, L"›", text, selected ? colors.accent : colors.hint, DT_RIGHT);
+        } else if (toggle) {
+            paintCheckbox(dc, 17, y + (rowBodyHeight - 16) / 2, (menu.values & (1u << row)) != 0);
+            label(dc, provider->data.labels[row], {42, y, panelWidth - 18, bottom}, colors.text, DT_END_ELLIPSIS);
+        } else if (close) {
+            label(dc, L"Save and close", text, colors.text, DT_CENTER);
+        } else {
+            label(dc, provider->data.labels[row], {17, y, providerTitleRight, bottom}, colors.text, DT_END_ELLIPSIS);
             label(dc, L"›", text, colors.accent, DT_RIGHT);
-        } else if (row < static_cast<int>(provider->data.count)) {
-            label(dc, provider->data.labels[row], {17, y, panelWidth - 62, y + 30}, colors.text, DT_END_ELLIPSIS);
-            label(dc, (provider->actions & (1u << row)) ? L">" :
-                (menu.values & (1u << row) ? L"ON" : L"OFF"), text, colors.accent, DT_RIGHT);
-        } else label(dc, L"Save and close", text, colors.text);
+        }
     }
+
     const auto footerTop = pageHeight - footerHeight;
-    fill(dc, {8, footerTop, panelWidth - 8, footerTop + 1}, colors.divider);
+    fill(dc, {rowInset, footerTop, panelWidth - rowInset, footerTop + 1}, colors.border);
     if (footer) SelectObject(dc, footer);
-    SetTextColor(dc, menu.error ? RGB(255, 170, 130) : colors.hint);
+    SetTextColor(dc, menu.error ? RGB(255, 169, 140) : colors.hint);
     RECT description{footerInset, footerTop + 7, panelWidth - footerInset, pageHeight - 5};
     DrawTextW(dc, selectedDescription(menu), -1, &description, DT_WORDBREAK | DT_NOPREFIX);
     SelectObject(dc, initial);
@@ -264,7 +321,10 @@ struct PanelPixels {
     unsigned revision;
 };
 
+#include "ImGuiPanel.inl"
+
 class Renderer {
+    ImGuiPanel panel;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> deferred;
     ComPtr<ID3D11DeviceContext1> immediate;
@@ -318,7 +378,7 @@ class Renderer {
         return true;
     }
 public:
-    bool prepare(ID3D11Device* current) {
+    bool prepare(ID3D11Device* current, HICON icon = gameHeaderIcon()) {
         if (FAILED(current->CreateDeferredContext(0, &deferred))) {
             ComPtr<ID3D11Device1> device1;
             if (FAILED(current->QueryInterface(IID_PPV_ARGS(&device1)))) return false;
@@ -350,10 +410,33 @@ public:
             !initializeSurface(*current, menuTexture, panelWidth, panelHeight) ||
             !initializeSurface(*current, captionTexture, asi_menu::caption::width, asi_menu::caption::height)) return false;
         device = current;
+        panel.prepare(current, immediate ? static_cast<ID3D11DeviceContext*>(immediate.Get()) : deferred.Get(), icon);
         return true;
     }
 
     bool uses(ID3D11Device* current) const { return device.Get() == current; }
+
+    bool drawMenu(ID3D11Texture2D* frame, const Menu& snapshot, float width, float height, PanelCommand& command) {
+        std::unique_lock access(drawing, std::try_to_lock);
+        if (!access) return false;
+        ComPtr<ID3D11RenderTargetView> view;
+        if (FAILED(device->CreateRenderTargetView(frame, nullptr, &view))) return false;
+        if (immediate) {
+            ComPtr<ID3DDeviceContextState> previous;
+            immediate->SwapDeviceContextState(panelState.Get(), &previous);
+            const bool drawn = panel.frame(*immediate.Get(), view.Get(), snapshot, width, height, command);
+            immediate->OMSetRenderTargets(0, nullptr, nullptr);
+            immediate->SwapDeviceContextState(previous.Get(), nullptr);
+            return drawn;
+        }
+        if (!panel.frame(*deferred.Get(), view.Get(), snapshot, width, height, command)) return false;
+        ComPtr<ID3D11CommandList> commands;
+        if (FAILED(deferred->FinishCommandList(FALSE, &commands))) return false;
+        ComPtr<ID3D11DeviceContext> context;
+        device->GetImmediateContext(&context);
+        context->ExecuteCommandList(commands.Get(), TRUE);
+        return true;
+    }
 
     bool draw(ID3D11Texture2D* frame, const BYTE* bytes, uint64_t revision, bool caption, const PanelBounds& box) {
         auto& surface = caption ? captionTexture : menuTexture;
@@ -409,6 +492,10 @@ struct Hook {
         return true;
     }
 };
+#include "NativePointer.inl"
+#include "MouseCapture.inl"
+#include "GameplayMouse.inl"
+
 std::mutex hookMutex;
 ISharedProxyInterface* settingsSPI{};
 HMODULE graphicsFactoryModule{};
@@ -474,25 +561,34 @@ bool initialPress(const MSG& message) {
     return message.message == WM_KEYUP || !(message.lParam & (1LL << 30));
 }
 
+constexpr int noHit = -1, backHit = -2, closeHit = -3;
+
 int menuHit(float x, float y) {
+    const auto inside = [x, y](const RECT& box) {
+        return x >= box.left && x < box.right && y >= box.top && y < box.bottom;
+    };
+    if (inside(closeButton)) return closeHit;
+    if (menu.nav.page != -1 && inside(backButton)) return backHit;
+
     const int count = (std::min)(asi_menu::shownRows, menu.rowCount());
-    if (x < 8 || x >= panelWidth - 8 || y < firstRowY || y >= firstRowY + rowHeight * count)
-        return -1;
+    if (x < rowInset || x >= panelWidth - rowInset || y < firstRowY || y >= firstRowY + rowHeight * count)
+        return noHit;
     const auto rowY = static_cast<int>(y) - firstRowY;
-    return rowY % rowHeight < 30 ? menu.nav.firstVisible(menu.rowCount()) + rowY / rowHeight : -1;
+    return rowY % rowHeight < rowBodyHeight
+        ? menu.nav.firstVisible(menu.rowCount()) + rowY / rowHeight : noHit;
 }
 
-int clickedRow(const MSG& message) {
+int clickedControl(const MSG& message) {
     POINT cursor{GET_X_LPARAM(message.lParam), GET_Y_LPARAM(message.lParam)};
     if (message.hwnd != menu.game) {
-        if (!IsChild(menu.game, message.hwnd)) return -1;
+        if (!IsChild(menu.game, message.hwnd)) return noHit;
         MapWindowPoints(message.hwnd, menu.game, &cursor, 1);
     }
     RECT client{};
-    if (!GetClientRect(menu.game, &client) || client.right <= 0 || client.bottom <= 0) return -1;
+    if (!GetClientRect(menu.game, &client) || client.right <= 0 || client.bottom <= 0) return noHit;
     const auto width = static_cast<float>(menu.frame.cx), height = static_cast<float>(menu.frame.cy);
     const auto box = panelBounds(width, height);
-    if (box.width <= 0 || box.height <= 0) return -1;
+    if (box.width <= 0 || box.height <= 0) return noHit;
     const float x = (cursor.x * width / client.right - box.left) * panelWidth / box.width;
     const float y = (cursor.y * height / client.bottom - box.top) * panelHeight / box.height;
     return menuHit(x, y);
@@ -504,7 +600,7 @@ void activate(bool select) {
     const auto* page = menu.provider();
     const auto selected = menu.nav.selected;
     if (menu.settings()) {
-        if (select && selected == 0) toggleKeyCapture();
+        if (select && (selected == 0 || menu.imguiDrawn)) toggleKeyCapture();
     } else if (!page) {
         if (!select) return;
         if (selected == static_cast<int>(menu.providers.size())) menu.nav.enter(settingsPage);
@@ -530,7 +626,22 @@ void toggleKeyCapture() {
     ++revision;
 }
 
-// Consume menu controls only while the game owns focus and the panel is open.
+bool activateControl(int hit) {
+    if (hit == closeHit || hit == backHit) {
+        menu.capturing = false;
+        menu.closeOrBack(hit == closeHit ? Action::Close : Action::Back);
+        return true;
+    }
+    if (menu.capturing) {
+        if (hit == 0) toggleKeyCapture();
+        return true;
+    }
+    if (hit == noHit) return false;
+    menu.nav.selected = hit;
+    activate(true);
+    return true;
+}
+
 bool handleInput(const MSG& message) {
     if (!menu.visible || menu.action != Action::None || menu.saving ||
         menu.game != GetForegroundWindow()) return false;
@@ -542,14 +653,8 @@ bool handleInput(const MSG& message) {
         return true;
     }
     if (message.message == WM_LBUTTONDOWN) {
-        const auto row = clickedRow(message);
-        if (menu.capturing) {
-            if (row == 0) toggleKeyCapture();
-            return true;
-        }
-        if (row < 0) return false;
-        menu.nav.selected = row;
-        activate(true);
+        if (!menu.imguiDrawn) return activateControl(clickedControl(message));
+        menu.mousePress = true;
         return true;
     }
     if (!keyboardPress(message)) return false;
@@ -570,6 +675,7 @@ bool handleInput(const MSG& message) {
     case VK_DOWN:
     case VK_NUMPAD8:
     case VK_NUMPAD2:
+        if (menu.settings() && menu.imguiDrawn) return true;
         menu.nav.move(menu.rowCount(), message.wParam == VK_DOWN || message.wParam == VK_NUMPAD2 ? 1 : -1);
         ++revision;
         return true;
@@ -645,6 +751,7 @@ void pollMenuInput(HWND foreground, ULONGLONG now) {
         VK_NUMPAD8, VK_NUMPAD2, VK_RETURN, VK_SPACE, VK_LBUTTON, VK_RBUTTON};
     const bool capturing = menu.capturing;
     for (unsigned key = 1; key < inputPresses.size(); ++key) {
+        if (menu.imguiDrawn && key == VK_LBUTTON) continue;  // Sampled by the ImGui frame.
         if (key == menu.shortcut || std::find(std::begin(controls), std::end(controls), key) != std::end(controls) ||
             (capturing && isKeyboardKey(key))) {
             pollMenuKey(key, (GetAsyncKeyState(static_cast<int>(key)) & 0x8000) != 0, now);
@@ -655,14 +762,49 @@ void pollMenuInput(HWND foreground, ULONGLONG now) {
     }
 }
 
+bool capturePanelMouse(const MSG& message) {
+    if (!menu.visible || !menu.imguiDrawn || menu.game != GetForegroundWindow() ||
+        (message.hwnd != menu.game && !IsChild(menu.game, message.hwnd))) return false;
+    if (message.message == WM_MOUSEWHEEL) {
+        menu.wheel += GET_WHEEL_DELTA_WPARAM(message.wParam);
+        return true;
+    }
+    if (message.message >= WM_MOUSEFIRST && message.message <= WM_MOUSELAST &&
+        message.message != WM_LBUTTONDOWN && !(message.message == WM_RBUTTONDOWN && menu.capturing))
+        return true;
+    if (message.message != WM_INPUT) return false;
+    RAWINPUT input{};
+    UINT bytes = sizeof(input);
+    if (GetRawInputData(reinterpret_cast<HRAWINPUT>(message.lParam), RID_INPUT, &input, &bytes,
+            sizeof(RAWINPUTHEADER)) == static_cast<UINT>(-1) || input.header.dwType != RIM_TYPEMOUSE)
+        return false;
+    const auto& mouse = input.data.mouse;
+    CURSORINFO cursor{sizeof(CURSORINFO)};
+    if (!menu.ownsCursor && (mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0 && (mouse.lLastX || mouse.lLastY) &&
+        GetCursorInfo(&cursor) && !(cursor.flags & CURSOR_SHOWING)) {
+        menu.rawCursor = true;
+        menu.rawMotion.x += mouse.lLastX;
+        menu.rawMotion.y += mouse.lLastY;
+    }
+    if (mouse.usButtonFlags & RI_MOUSE_LEFT_BUTTON_DOWN) menu.mousePress = true;
+    if (GET_RAWINPUT_CODE_WPARAM(message.wParam) == RIM_INPUT)
+        DefWindowProcW(message.hwnd, message.message, message.wParam, message.lParam);
+    return true;
+}
+
 LRESULT CALLBACK inspectInput(int code, WPARAM remove, LPARAM parameter) {
     if (code == HC_ACTION && remove == PM_REMOVE) {
         const auto message = reinterpret_cast<MSG*>(parameter);
+        if (handleNativePointerCommand(*message)) {
+            message->message = WM_NULL;
+            message->wParam = message->lParam = 0;
+            return CallNextHookEx(nullptr, code, remove, parameter);
+        }
         std::lock_guard guard(menuMutex);
         const bool opensMenu = !menu.visible && keyboardPress(*message) &&
             message->wParam == menu.shortcut && message->hwnd && message->hwnd == GetForegroundWindow();
         if (opensMenu && initialPress(*message)) openRequested = message->hwnd;
-        if (opensMenu || handleMessagePress(*message, GetTickCount64())) {
+        if (opensMenu || handleMessagePress(*message, GetTickCount64()) || capturePanelMouse(*message)) {
             message->message = WM_NULL;
             message->wParam = message->lParam = 0;
         }
@@ -732,12 +874,20 @@ bool drawSettings(IDXGISwapChain* swap, UINT flags) {
 
     std::shared_ptr<Renderer> frameRenderer;
     std::shared_ptr<const PanelPixels> pixels;
+    Menu snapshot;
+    unsigned frameRevision{};
     {
         std::lock_guard guard(menuMutex);
         frameRenderer = renderer;
-        if (menuFrame && menu.game == window) pixels = panelPixels;
+        if (menuFrame && menu.game == window) {
+            pixels = panelPixels;
+            snapshot = menu;
+            frameRevision = revision;
+            menu.mousePress = false;
+            menu.wheel = 0;
+        }
     }
-    if (!pixels && !captionFrame) return false;
+    if (!snapshot.visible && !captionFrame) return false;
     ComPtr<ID3D11Texture2D> frame;
     if (FAILED(swap->GetBuffer(0, IID_PPV_ARGS(&frame)))) return false;
     ComPtr<ID3D11Device> device;
@@ -761,13 +911,39 @@ bool drawSettings(IDXGISwapChain* swap, UINT flags) {
             captionWidth, captionHeight};
         drawnCaption = frameRenderer->draw(frame.Get(), caption->bytes.data(), caption->revision, true, captionBox);
     }
-    if (!pixels) return drawnCaption;
-    const bool drawn = frameRenderer->draw(frame.Get(), pixels->bytes.data(), pixels->revision, false,
-        panelBounds(width, height));
+    if (!snapshot.visible) return drawnCaption;
+    PanelCommand command;
+    const bool imguiDrawn = frameRenderer->drawMenu(frame.Get(), snapshot, width, height, command);
+    const bool drawn = imguiDrawn || (pixels && frameRenderer->draw(frame.Get(), pixels->bytes.data(),
+        pixels->revision, false, panelBounds(width, height)));
     std::lock_guard guard(menuMutex);
-    if (drawn && menu.visible && menu.game == window) {
-        menu.drawn = true;
-        menu.frame = {static_cast<long>(frameDesc.Width), static_cast<long>(frameDesc.Height)};
+    if (menu.visible && menu.game == window && menu.session == snapshot.session) {
+        menu.imguiDrawn = imguiDrawn;
+        mouseInputOwner.store(imguiDrawn ? window : nullptr, std::memory_order_relaxed);
+        if (drawn) {
+            menu.drawn = true;
+            menu.frame = {static_cast<long>(frameDesc.Width), static_cast<long>(frameDesc.Height)};
+        }
+        if (imguiDrawn && frameRevision == revision && menu.action == Action::None && !menu.saving) {
+            switch (command.action) {
+            case PanelAction::None: break;
+            case PanelAction::Close:
+                menu.capturing = false;
+                menu.closeOrBack(Action::Close);
+                break;
+            case PanelAction::Page:
+                if (menu.nav.page != command.index) {
+                    menu.requestedPage = command.index;
+                    menu.capturing = false;
+                    menu.closeOrBack(Action::SwitchPage);
+                }
+                break;
+            case PanelAction::Option:
+                menu.nav.selected = command.index;
+                activate(true);
+                break;
+            }
+        }
     }
     return drawn || drawnCaption;
 }
@@ -997,6 +1173,11 @@ void showSettings(HWND window, std::vector<MenuProvider> providers) {
     menu.game = window;
     menu.visible = true;
     menu.drawn = menu.error = menu.capturing = menu.shortcutArmed = false;
+    menu.imguiDrawn = menu.mousePress = menu.rawCursor = menu.ownsCursor = false;
+    menu.rawMotion = {};
+    menu.wheel = 0;
+    ++menu.session;
+    mouseInputSession.fetch_add(1, std::memory_order_relaxed);
     inputPresses = {};
     panelPixels.reset();
     ++revision;
@@ -1014,6 +1195,7 @@ void toggleSettings(ISharedProxyInterface& spi, HWND window) {
     startInGameSettings(spi);
     probePresentation();
     watchInput(window);
+    installGameplayMouse(spi);
     showSettings(window, std::move(providers));
 }
 
@@ -1058,8 +1240,12 @@ void pumpSettings(const wchar_t* settingPath = L"") {
         if (hasProvider) menu.providers[menu.nav.page].data.values = values;
         if (action == Action::Back) {
             menu.back();
+        } else if (action == Action::SwitchPage) {
+            if (menu.requestedPage == settingsPage) menu.nav.enter(settingsPage);
+            else menu.showProvider(menu.requestedPage);
         } else {
             visibleWindow.store(nullptr);
+            mouseInputOwner.store(nullptr, std::memory_order_relaxed);
             menu.visible = menu.drawn = false;
             panelPixels.reset();
         }
@@ -1068,6 +1254,10 @@ void pumpSettings(const wchar_t* settingPath = L"") {
 }
 
 bool stopInGameSettings(ISharedProxyInterface& spi) {
+    mouseInputOwner.store(nullptr, std::memory_order_relaxed);
+    if (!releaseNativePointer()) return false;
+    updateMouseCapture(nullptr);
+    mouseHooksReady = false;
     if (inputHook && !UnhookWindowsHookEx(inputHook)) return false;
     inputHook = nullptr;
     inputThread = 0;
@@ -1089,7 +1279,11 @@ bool stopInGameSettings(ISharedProxyInterface& spi) {
         std::lock_guard guard(hookMutex);
         settingsSPI = nullptr;
     }
-    bool removed = chainFactory.remove(spi);
+    bool removed = stopGameplayMouse(spi);
+    removed = cursorReadHook.remove(spi) && removed;
+    removed = cursorMoveHook.remove(spi) && removed;
+    removed = cursorClipHook.remove(spi) && removed;
+    removed = chainFactory.remove(spi) && removed;
     removed = chainFactory2.remove(spi) && removed;
     for (auto& hook : presentHooks) removed = hook.remove(spi) && removed;
     for (auto& hook : present1Hooks) removed = hook.remove(spi) && removed;
@@ -1133,7 +1327,6 @@ DWORD WINAPI runMenu(void* context) noexcept {
         owner = retiring = false;
         return true;
     };
-    // Only the elected host owns the menu and caption presentation hooks.
     while (WaitForSingleObject(menuStop, owner ? 16 : 100) == WAIT_TIMEOUT) {
         try {
             const auto now = GetTickCount64();
@@ -1151,6 +1344,7 @@ DWORD WINAPI runMenu(void* context) noexcept {
             }
             if (!owner) {
                 if (!preferred) continue;
+                // The lease keeps the retiring host's hooks from overlapping the new owner.
                 const auto result = WaitForSingleObject(lease, 0);
                 if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED) continue;
                 owner = true;
@@ -1163,6 +1357,7 @@ DWORD WINAPI runMenu(void* context) noexcept {
                 shortcutPoll = {};
                 lastWindow = nullptr;
                 uds::startInGameSettings(spi);
+                uds::installMouseCapture(spi);
                 enableCaptions(true);
             }
             const auto window = GetForegroundWindow();
@@ -1193,6 +1388,7 @@ DWORD WINAPI runMenu(void* context) noexcept {
             }
             if (asi_menu::caption::pending()) uds::probePresentation();
             uds::pumpSettings(shortcutPath.c_str());
+            uds::syncMenuMouse();
         } catch (...) {}
     }
     // Keep the lease until the proxy accepts every unhook. Detachment can

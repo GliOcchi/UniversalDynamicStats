@@ -1,0 +1,145 @@
+// Gameplay can poll the mouse without sending a window message to the overlay.
+std::atomic<HWND> mouseInputOwner{};
+std::atomic<unsigned> mouseInputSession{};
+Hook rawMouseBufferHook{"AssortedAsiMenu.RawMouseBuffer"};
+Hook mouseStateHooks[]{{"AssortedAsiMenu.MouseState"}, {"AssortedAsiMenu.MouseStateAlt"}};
+Hook mouseDataHooks[]{{"AssortedAsiMenu.MouseData"}, {"AssortedAsiMenu.MouseDataAlt"}};
+bool triedDirectMouse{};
+
+bool ownsGameplayMouse() {
+    const auto owner = mouseInputOwner.load(std::memory_order_relaxed);
+    return owner && owner == GetForegroundWindow();
+}
+
+void muteRawMouse(PRAWINPUT data, UINT bytes, UINT count) {
+    auto* cursor = reinterpret_cast<BYTE*>(data);
+    for (UINT i = 0; i < count && bytes >= sizeof(RAWINPUTHEADER); ++i) {
+        auto* record = reinterpret_cast<PRAWINPUT>(cursor);
+        if (record->header.dwSize < sizeof(RAWINPUTHEADER) || record->header.dwSize > bytes) break;
+        if (record->header.dwType == RIM_TYPEMOUSE &&
+            record->header.dwSize >= offsetof(RAWINPUT, data.mouse) + sizeof(RAWMOUSE))
+            record->data.mouse = {};
+        const auto stride = (static_cast<size_t>(record->header.dwSize) + alignof(RAWINPUT) - 1) & ~(alignof(RAWINPUT) - 1);
+        if (stride > bytes) break;
+        bytes -= static_cast<UINT>(stride);
+        cursor += stride;
+    }
+}
+
+UINT WINAPI readGameplayRawMouse(PRAWINPUT data, PUINT size, UINT headerSize) {
+    const auto original = reinterpret_cast<decltype(&GetRawInputBuffer)>(rawMouseBufferHook.original);
+    const auto bytes = data && size ? *size : 0;
+    const auto result = original(data, size, headerSize);
+    if (result && result != static_cast<UINT>(-1) && bytes && ownsGameplayMouse())
+        muteRawMouse(data, bytes, result);
+    return result;
+}
+
+using MouseState = HRESULT (STDMETHODCALLTYPE*)(IUnknown*, DWORD, void*);
+using MouseData = HRESULT (STDMETHODCALLTYPE*)(IUnknown*, DWORD, DIDEVICEOBJECTDATA*, DWORD*, DWORD);
+
+bool isMouseDevice(IUnknown* device) {
+    // GetCapabilities has the same signature and slot on the A and W interfaces.
+    using GetCapabilities = HRESULT (STDMETHODCALLTYPE*)(IUnknown*, DIDEVCAPS*);
+    const auto methods = *reinterpret_cast<void***>(device);
+    const auto capabilities = reinterpret_cast<GetCapabilities>(methods[3]);
+    DIDEVCAPS caps{};
+    caps.dwSize = sizeof(caps);
+    return SUCCEEDED(capabilities(device, &caps)) && GET_DIDEVICE_TYPE(caps.dwDevType) == DI8DEVTYPE_MOUSE;
+}
+
+struct AbsoluteMousePosition {
+    IUnknown* device{};
+    unsigned session{};
+    std::array<LONG, 3> axes{};
+
+    void hold(IUnknown* current, unsigned menuSession, void* output, DWORD size) {
+        static_assert(offsetof(DIMOUSESTATE, rgbButtons) == sizeof(LONG) * 3);
+        constexpr auto buttonOffset = offsetof(DIMOUSESTATE, rgbButtons);
+        if (device != current || session != menuSession) {
+            device = current;
+            session = menuSession;
+            std::memcpy(axes.data(), output, buttonOffset);
+        } else {
+            std::memcpy(output, axes.data(), buttonOffset);
+        }
+        std::memset(static_cast<BYTE*>(output) + buttonOffset, 0, size - buttonOffset);
+    }
+};
+
+bool usesRelativeAxes(IUnknown* device) {
+    using GetProperty = HRESULT (STDMETHODCALLTYPE*)(IUnknown*, REFGUID, DIPROPHEADER*);
+    const auto methods = *reinterpret_cast<void***>(device);
+    const auto getProperty = reinterpret_cast<GetProperty>(methods[5]);
+    DIPROPDWORD mode{};
+    mode.diph.dwSize = sizeof(mode);
+    mode.diph.dwHeaderSize = sizeof(mode.diph);
+    mode.diph.dwHow = DIPH_DEVICE;
+    return FAILED(getProperty(device, DIPROP_AXISMODE, &mode.diph)) || mode.dwData == DIPROPAXISMODE_REL;
+}
+
+template<unsigned index>
+HRESULT STDMETHODCALLTYPE readMouseState(IUnknown* device, DWORD size, void* output) {
+    const auto original = reinterpret_cast<MouseState>(mouseStateHooks[index].original);
+    const auto result = original(device, size, output);
+    if (SUCCEEDED(result) && output && (size == sizeof(DIMOUSESTATE) || size == sizeof(DIMOUSESTATE2)) &&
+        ownsGameplayMouse() && isMouseDevice(device)) {
+        if (usesRelativeAxes(device)) std::memset(output, 0, size);
+        else {
+            thread_local AbsoluteMousePosition position;
+            position.hold(device, mouseInputSession.load(std::memory_order_relaxed), output, size);
+        }
+    }
+    return result;
+}
+
+template<unsigned index>
+HRESULT STDMETHODCALLTYPE readMouseData(IUnknown* device, DWORD size, DIDEVICEOBJECTDATA* data, DWORD* count, DWORD flags) {
+    const auto original = reinterpret_cast<MouseData>(mouseDataHooks[index].original);
+    const bool blocked = count && ownsGameplayMouse() && isMouseDevice(device);
+    // Drain buffered deltas so there is no camera jump when the menu closes.
+    const auto result = original(device, size, data, count, blocked && data ? flags & ~DIGDD_PEEK : flags);
+    if (!blocked || FAILED(result)) return result;
+    *count = 0;
+    return DI_OK;
+}
+
+template<class Factory, class Device>
+void observeMouseDevice(ISharedProxyInterface& spi, decltype(&DirectInput8Create) create, REFIID iid) {
+    ComPtr<Factory> factory;
+    if (FAILED(create(GetModuleHandleW(nullptr), DIRECTINPUT_VERSION, iid,
+            reinterpret_cast<void**>(factory.GetAddressOf()), nullptr))) return;
+    ComPtr<Device> mouse;
+    if (FAILED(factory->CreateDevice(GUID_SysMouse, &mouse, nullptr))) return;
+    void** methods = *reinterpret_cast<void***>(mouse.Get());
+    if (methods[9] && methods[9] != mouseStateHooks[0].target) {
+        if (!mouseStateHooks[0].target) mouseStateHooks[0].install(spi, methods[9], reinterpret_cast<void*>(&readMouseState<0>));
+        else if (!mouseStateHooks[1].target) mouseStateHooks[1].install(spi, methods[9], reinterpret_cast<void*>(&readMouseState<1>));
+    }
+    if (methods[10] && methods[10] != mouseDataHooks[0].target) {
+        if (!mouseDataHooks[0].target) mouseDataHooks[0].install(spi, methods[10], reinterpret_cast<void*>(&readMouseData<0>));
+        else if (!mouseDataHooks[1].target) mouseDataHooks[1].install(spi, methods[10], reinterpret_cast<void*>(&readMouseData<1>));
+    }
+}
+
+void installGameplayMouse(ISharedProxyInterface& spi) {
+    if (!rawMouseBufferHook.target)
+        rawMouseBufferHook.install(spi, reinterpret_cast<void*>(GetRawInputBuffer), reinterpret_cast<void*>(readGameplayRawMouse));
+
+    const auto dinput = GetModuleHandleW(L"dinput8.dll");
+    if (triedDirectMouse || !dinput) return;
+    triedDirectMouse = true;
+    const auto create = reinterpret_cast<decltype(&DirectInput8Create)>(GetProcAddress(dinput, "DirectInput8Create"));
+    if (!create) return;
+    observeMouseDevice<IDirectInput8W, IDirectInputDevice8W>(spi, create, IID_IDirectInput8W);
+    observeMouseDevice<IDirectInput8A, IDirectInputDevice8A>(spi, create, IID_IDirectInput8A);
+}
+
+bool stopGameplayMouse(ISharedProxyInterface& spi) {
+    mouseInputOwner.store(nullptr, std::memory_order_relaxed);
+    bool removed = rawMouseBufferHook.remove(spi);
+    for (auto& hook : mouseStateHooks) removed = hook.remove(spi) && removed;
+    for (auto& hook : mouseDataHooks) removed = hook.remove(spi) && removed;
+    if (removed) triedDirectMouse = false;
+    return removed;
+}

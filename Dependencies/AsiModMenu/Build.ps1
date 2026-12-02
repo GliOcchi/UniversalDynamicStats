@@ -11,9 +11,12 @@ $root=$PSScriptRoot
 $build=(New-Item -ItemType Directory -Force "$root/Build").FullName
 $sdk=(Resolve-Path -LiteralPath $SdkPath).Path
 $abi=(Resolve-Path -LiteralPath $AbiPath).Path
+$imgui=Join-Path $root 'Dependencies/DearImGui'
+$imguiSources=@('imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','backends/imgui_impl_dx11.cpp')
+$imguiObjects=@('imgui.obj','imgui_draw.obj','imgui_tables.obj','imgui_widgets.obj','imgui_impl_dx11.obj')
 $fxc=Join-Path $env:WindowsSdkVerBinPath 'x64/fxc.exe'
 $flags=@('/nologo','/std:c++20','/EHsc','/MT','/O2','/utf-8','/DNOMINMAX','/DWIN32_LEAN_AND_MEAN',
-    "/I$build","/I$abi","/I$sdk/External","/I$sdk/Src")
+    "/I$build","/I$abi","/I$sdk/External","/I$sdk/Src","/I$imgui","/I$imgui/backends")
 Push-Location $build
 try {
     & $fxc /nologo /T vs_4_0 /E panelVertex /Vn settingsVertex /Fh InGameSettingsVertex.generated.h "$root/Source/Overlay.hlsl"
@@ -22,6 +25,8 @@ try {
     if ($LASTEXITCODE) { throw 'Pixel shader compilation failed.' }
     & cl @flags /c "$root/Source/Host.cpp" "$root/Source/ModMenuCatalog.cpp" "$root/Source/Caption.cpp"
     if ($LASTEXITCODE) { throw 'Shared menu compilation failed.' }
-    & lib /nologo /out:EmbeddedMenu.lib Host.obj ModMenuCatalog.obj Caption.obj
+    & cl @flags /c @($imguiSources | ForEach-Object { Join-Path $imgui $_ })
+    if ($LASTEXITCODE) { throw 'Dear ImGui compilation failed.' }
+    & lib /nologo /out:EmbeddedMenu.lib Host.obj ModMenuCatalog.obj Caption.obj @imguiObjects
     if ($LASTEXITCODE) { throw 'Shared menu link failed.' }
 } finally { Pop-Location }

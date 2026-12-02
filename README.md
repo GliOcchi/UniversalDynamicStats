@@ -9,6 +9,7 @@ Universal Dynamic Stats adds numerical equipment stats to the Mass Effect Legend
 - **LE1** adds dynamic weapon, armor, and grenade stats to Enhanced Inventory. Preview an upgrade by selecting it before installation.
 - **LE2** adds numeric weapon cards and shows armor bonuses in Appearance.
 - **LE3** adds numeric weapon and armor stats, detailed weapon cards, and attachment comparisons at the workbench.
+- **All three games** have a clickable F11 settings menu with game-specific colors and icons.
 
 ## Install
 
@@ -28,10 +29,10 @@ If you used the private build that shipped `AssortedAsiMenu.asi` separately,
 update any other participating mods to their embedded-menu builds and remove
 that old file from each affected game's ASI folder before launching.
 
-Press **F11** and select **Universal Dynamic Stats**. The first open shows the
-mod list. Close and reopen to return to the current page. **Backspace** returns
-to the list and closes it on the next press. Each game reads its own INI beside
-its ASI. To rebind F11, open **Settings** in the mod list and choose **Open / close menu**.
+Press **F11** and select **Universal Dynamic Stats** in the sidebar. The menu
+lists compatible installed ASIs and accepts mouse and keyboard input during
+gameplay. To change the shortcut, select **Menu settings** in the sidebar and
+click **Change key**. Each game reads its own INI beside its ASI.
 
 - In LE1, **Show extra stats** toggles the added numeric rows. The main stats still update with equipment changes. The corresponding INI setting is `[Display] ShowExtraStats`, enabled by default.
 - In LE2 and LE3, RPM and damage rounding default to enabled. Both additional rate displays also default to enabled in LE2.
@@ -45,6 +46,7 @@ Close the game and remove `DynamicStats.asi` from its `ASI` folder. You can also
 - Universal Dynamic Stats by **GliOcchi**.
 - [LExSDKv2](https://github.com/llamathings/LExSDKv2) by llamathings and contributors.
 - [ME3Tweaks](https://me3tweaks.com/) for the ASI loader and modding tools.
+- [Dear ImGui](https://github.com/ocornut/imgui) by Omar Cornut and contributors.
 - [Enhanced Inventory](https://www.nexusmods.com/masseffectlegendaryedition/mods/3491) and [Elements of Comparative Weaponry](https://www.nexusmods.com/masseffectlegendaryedition/mods/639) provide the LE1 inventory and stat interfaces.
 
 ## Copyright

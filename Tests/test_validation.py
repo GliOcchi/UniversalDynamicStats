@@ -15,7 +15,7 @@ class ValidationTests(unittest.TestCase):
         flags, min_spi = ctypes.c_int(), ctypes.c_int()
         mod.SpiSupportDecl(*(ctypes.byref(v) for v in (name,author,version,flags,min_spi)))
         self.assertEqual((name.value,version.value,flags.value,min_spi.value),
-                         ("Universal Dynamic Stats","1.5.8",(1<<1)|(1<<2)|(1<<3),3))
+                         ("Universal Dynamic Stats","1.5.14",(1<<1)|(1<<2)|(1<<3),3))
         for entry in ("SpiShouldPreload","SpiShouldSpawnThread","SpiOnAttach","SpiOnDetach"):
             getattr(mod,entry).restype = ctypes.c_bool
         mod.SpiOnAttach.argtypes = (ctypes.c_void_p,)
