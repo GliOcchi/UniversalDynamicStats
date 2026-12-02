@@ -46,3 +46,14 @@ Close the game and remove `DynamicStats.asi` from its `ASI` folder. You can also
 - [LExSDKv2](https://github.com/llamathings/LExSDKv2) by llamathings and contributors.
 - [ME3Tweaks](https://me3tweaks.com/) for the ASI loader and modding tools.
 - [Enhanced Inventory](https://www.nexusmods.com/masseffectlegendaryedition/mods/3491) and [Elements of Comparative Weaponry](https://www.nexusmods.com/masseffectlegendaryedition/mods/639) provide the LE1 inventory and stat interfaces.
+
+## Copyright
+
+Copyright © 2026 GliOcchi. All rights reserved.
+
+The source code is publicly available for reference. Except as permitted by applicable
+law or GitHub's Terms of Service, obtain prior written permission from GliOcchi before
+reposting or redistributing this project's original source code or binaries, or
+publishing modified versions.
+
+Third-party components remain subject to their respective licenses.
