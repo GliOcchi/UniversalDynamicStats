@@ -1,0 +1,15 @@
+/Builds/
+/Dependencies/AsiModMenu/Build/
+/Dependencies/LExSDKv2-main/
+/References/
+/logs/
+__pycache__/
+*.asi
+*.dll
+*.jar
+*.pcc
+*.pcsav
+*.gfx
+*.swf
+*.bin
+*.log
