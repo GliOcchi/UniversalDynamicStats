@@ -4,7 +4,7 @@ struct MouseCapture {
     HWND window{};
     RECT previousClip{}, overlayClip{}, nextClip{};
     POINT gamePosition{};
-    bool haveNextClip{}, clearNextClip{}, recentered{};
+    bool haveNextClip{}, clearNextClip{};
 
     bool begin(HWND game, const RECT& bounds,
                decltype(&GetClipCursor) getClip, decltype(&ClipCursor) setClip,
@@ -25,7 +25,6 @@ struct MouseCapture {
 
     bool move(int x, int y) {
         gamePosition = {x, y};
-        recentered = true;
         return true;
     }
 
@@ -37,7 +36,8 @@ struct MouseCapture {
         if (getClip(&current) && EqualRect(&current, &overlayClip)) {
             if (foreground == window) {
                 setClip(haveNextClip ? (clearNextClip ? nullptr : &nextClip) : &previousClip);
-                if (recentered) setPosition(gamePosition.x, gamePosition.y);
+                // Gameplay may only read the cursor, without issuing a recenter.
+                setPosition(gamePosition.x, gamePosition.y);
             } else setClip(nullptr);
         }
         *this = {};

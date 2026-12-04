@@ -8,12 +8,14 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <mutex>
 #include <span>
 #include <string_view>
 #include "TargetSDK.hpp"
 #include "FullAutoStats.hpp"
 #include "InventoryPreview.generated.hpp"
 #ifdef UDS_LE1_UNIVERSAL
+#include "AsiLocale.hpp"
 #include "InGameSettings.hpp"
 #include "SettingsFile.hpp"
 #endif
@@ -49,6 +51,7 @@ std::atomic<bool> previewMovieReady{};
 #ifdef UDS_LE1_UNIVERSAL
 constexpr unsigned enabledFlag=1;
 std::atomic<unsigned> displayFlags{enabledFlag|uds::ShowExtraStats};
+std::mutex settingsMutex;
 HANDLE settingsStop{}, settingsThread{};
 
 struct SettingsWorker {
@@ -56,16 +59,19 @@ struct SettingsWorker {
     uds::Settings settings;
 };
 
-void applySettings(SettingsWorker& worker, const uds::Settings& settings) noexcept {
-    worker.settings=settings;
+void applyDisplaySettings(const uds::Settings& settings) noexcept {
     displayFlags.store((settings.enabled ? enabledFlag : 0) | (settings.display & uds::ShowExtraStats),
         std::memory_order_relaxed);
 }
 
 bool saveSettings(uds::InGameSettingsValues initial, uds::InGameSettingsValues draft, void* context) {
     auto& worker=*static_cast<SettingsWorker*>(context);
+    std::lock_guard lock(settingsMutex);
     const auto result=uds::saveSettingsFile(worker.path,initial.display,draft.display,initial.hotkey,draft.hotkey);
-    if (result.updated) applySettings(worker,*result.updated);
+    if (result.updated) {
+        worker.settings=*result.updated;
+        applyDisplaySettings(worker.settings);
+    }
     return result.success;
 }
 
@@ -85,12 +91,14 @@ DWORD WINAPI runSettings(void* context) noexcept {
             const auto now=GetTickCount64();
             if (now>=nextCheck) {
                 nextCheck=now+250;
+                std::lock_guard lock(settingsMutex);
                 std::error_code error;
                 const auto modified=fs::last_write_time(worker.path,error);
                 if (!error && observed!=modified) {
                     if (const auto text=uds::readIni(worker.path)) {
                         if (const auto settings=uds::parseSettings(*text)) {
-                            applySettings(worker,*settings);
+                            worker.settings=*settings;
+                            applyDisplaySettings(worker.settings);
                             observed=modified;
                         }
                     }
@@ -325,7 +333,6 @@ bool hasAttachment(std::wstring_view record) {
     return flags.substr(0,flags.find(L';')).find(L'1')!=flags.npos;
 }
 
-// Keep Enhanced Inventory's record and append the effective weapon values.
 void updateWeapon(const FFrame& frame, FString& result) {
     auto* rawItem = localObject(frame,"RangedItem");
     if (!rawItem || !ancestor(rawItem->Class,"BioItemWeaponRanged")) return;
@@ -441,7 +448,6 @@ UObject* loadMovieResource(UObject& context, UClass& movieClass, const wchar_t* 
     return invoke(context,ancestor(context.Class,"Object"),"DynamicLoadObject",params,&LoadMovie::result) ? params.result : nullptr;
 }
 
-// Validate the original movie before inserting the inventory callbacks.
 bool installPreviewAction(TArray<unsigned char>& data) {
     constexpr unsigned length=uds::le1::movieSize;
     constexpr unsigned offset=uds::le1::previewInsertion;
@@ -590,7 +596,6 @@ bool independentEquipment(const UBioItemXModdable& item, const UBioItemXModdable
     return true;
 }
 
-// Build the preview with a temporary loadout so the player's slots stay untouched.
 UBioItemXModdable* simulateItem(UObject& context, UBioItemXModdable& equipped, UClass& importer,
                               unsigned replacing, UBioItemXMod* candidate, const char** issue=nullptr) {
     if (issue) *issue="item import failed";
@@ -782,7 +787,6 @@ std::optional<double> projectArmorLayer(std::wstring_view worn, std::wstring_vie
     return predicted;
 }
 
-// Project armor changes onto the worn values when the effect can be isolated.
 std::wstring armorComparison(std::wstring_view worn, std::wstring_view detached, std::wstring_view candidate,
                              const UBioItemXMod* installed, const UBioItemXMod* selected) {
     std::wstring out;
@@ -1059,7 +1063,6 @@ void updateEquipment(const FFrame& frame, UObject& context, FString& result) {
     if (!extra.empty()) result.Append(extra.c_str());
 }
 
-// Keep the equipped reference and candidate readings together for one inventory request.
 struct PreviewBatch {
     UClass* importer{};
     UBioItemXModdable* item{};
@@ -1397,18 +1400,21 @@ void syncExtraStats(const FFrame& frame) {
 
     const auto flags=displayFlags.load(std::memory_order_relaxed);
     const bool hide=(flags & (enabledFlag|uds::ShowExtraStats))!=(enabledFlag|uds::ShowExtraStats);
+    const bool russian=asi_locale::russian();
     struct PanelState {
         UBioSFPanel* object{};
         int index{-1};
         bool hidden{};
+        bool russian{};
         bool confirmed{};
         ULONGLONG nextCheck{};
     };
     static thread_local PanelState state;
     if (state.object!=panel || state.index!=panel->ObjectInternalInteger)
         state={panel,panel->ObjectInternalInteger};
-    if (state.hidden!=hide) {
+    if (state.hidden!=hide || state.russian!=russian) {
         state.hidden=hide;
+        state.russian=russian;
         state.confirmed=false;
         state.nextCheck=0;
     }
@@ -1422,15 +1428,23 @@ void syncExtraStats(const FFrame& frame) {
     GetBool ready{FString(L"_root.udsExtraStatsReady")};
     if (!invoke(*panel,panelClass,"GetVariableBool",ready,&GetBool::value) || !ready.value) return;
     GetBool current{FString(L"_root.udsHideExtra")};
+    GetBool currentLanguage{FString(L"_root.udsUseRussian")};
     if (!invoke(*panel,panelClass,"GetVariableBool",current,&GetBool::value)) return;
-    if ((current.value!=0)!=hide) {
+    if (!invoke(*panel,panelClass,"GetVariableBool",currentLanguage,&GetBool::value)) return;
+    if ((current.value!=0)!=hide || (currentLanguage.value!=0)!=russian) {
         struct SetBool { FString path; unsigned long value; };
         struct InvokeMethod { FString method; };
         auto* setter=panelMethod<SetBool>(*panelClass,"SetVariableBool",offsetof(SetBool,value)+sizeof(unsigned long));
         auto* redraw=panelMethod<InvokeMethod>(*panelClass,"InvokeMethod",sizeof(FString));
         if (!setter || !redraw) return;
-        SetBool change{FString(L"_root.udsHideExtra"),hide ? 1ul : 0ul};
-        panel->ProcessEvent(setter,&change);
+        if ((current.value!=0)!=hide) {
+            SetBool change{FString(L"_root.udsHideExtra"),hide ? 1ul : 0ul};
+            panel->ProcessEvent(setter,&change);
+        }
+        if ((currentLanguage.value!=0)!=russian) {
+            SetBool change{FString(L"_root.udsUseRussian"),russian ? 1ul : 0ul};
+            panel->ProcessEvent(setter,&change);
+        }
         InvokeMethod refresh{FString(L"udsRefreshExtraStats")};
         panel->ProcessEvent(redraw,&refresh);
     }
@@ -1439,7 +1453,6 @@ void syncExtraStats(const FFrame& frame) {
 }
 #endif
 
-// Let Enhanced Inventory produce its normal reply before augmenting it.
 void processInventory(UObject* context, FFrame* frame, void* result) {
 #if defined(UDS_LE1_PREVIEW_DIAGNOSTIC) || defined(UDS_LE1_UNIVERSAL)
     enum Route { Weapon, PlaceMovie, ModLines, ModLine, Equipment, FlushInventory, None };
@@ -1583,6 +1596,14 @@ bool detachInventory(ISharedProxyInterface* InterfacePtr) {
 
 #ifdef UDS_LE1_UNIVERSAL
 namespace uds {
+bool saveMenuSettings(const std::filesystem::path& path, unsigned initial, unsigned draft,
+    unsigned initialHotkey, unsigned hotkey) {
+    std::lock_guard lock(settingsMutex);
+    const auto result=saveSettingsFile(path,initial,draft,initialHotkey,hotkey);
+    if (result.updated) applyDisplaySettings(*result.updated);
+    return result.success;
+}
+
 bool attachBackend(ISharedProxyInterface* spi, HMODULE dll) {
     if (installed || !dll) return false;
     module=dll;

@@ -3,7 +3,7 @@
 #include <LESDK/_Global.pch.hpp>
 #include <format>
 
-// SDK headers reuse type names across games, but their memory layouts differ.
+// The two SDKs declare different layouts under the same original type names.
 namespace UDS_SDK {
 #include <LESDK/Headers.hpp>
 }

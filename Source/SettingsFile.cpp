@@ -33,7 +33,6 @@ SettingsFileSave saveSettingsFile(const fs::path& path, unsigned initial, unsign
         changedHotkey ? std::optional<unsigned>{hotkey} : std::nullopt);
     if (updated.size()>8192 || !parseSettings(updated)) return {};
 
-    // Write beside the target and check for another edit before replacing it.
     wchar_t temporary[MAX_PATH]{};
     if (!GetTempFileNameW(path.parent_path().c_str(),L"uds",0,temporary)) return {};
     std::ofstream file(fs::path(temporary),std::ios::binary|std::ios::trunc);

@@ -42,7 +42,7 @@ PanelCommand menuWidgets(const Menu& snapshot, ImVec2 available, bool interactiv
     ImGui::SetNextWindowSizeConstraints({(std::min)(460.0f, windowSize.x), (std::min)(230.0f, windowSize.y)}, windowSize);
     bool opened = true;
     PanelCommand command;
-    if (ImGui::Begin("ASI Mod Settings", &opened, ImGuiWindowFlags_NoCollapse)) {
+    if (ImGui::Begin(utf8(menu_loc::text(L"ASI Mod Settings")).c_str(), &opened, ImGuiWindowFlags_NoCollapse)) {
         if (icon) {
             const auto position = ImGui::GetWindowPos();
             const auto fontSize = ImGui::GetFontSize();
@@ -65,14 +65,14 @@ PanelCommand menuWidgets(const Menu& snapshot, ImVec2 available, bool interactiv
                 ImGui::PushID(index);
                 const bool current = snapshot.nav.page == index ||
                     (snapshot.nav.page == -1 && snapshot.nav.selected == index);
-                if (ImGui::Selectable(commander ? "Commander" : title.c_str(), current)) {
+                if (ImGui::Selectable(commander ? utf8(menu_loc::text(L"Commander")).c_str() : title.c_str(), current)) {
                     command = {PanelAction::Page, index};
                 }
                 if (commander && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", title.c_str());
                 ImGui::PopID();
             }
             ImGui::Separator();
-            if (ImGui::Selectable("Menu settings", snapshot.settings() ||
+            if (ImGui::Selectable(utf8(menu_loc::text(L"Menu settings")).c_str(), snapshot.settings() ||
                 (snapshot.nav.page == -1 && snapshot.nav.selected == static_cast<int>(snapshot.providers.size()))))
                 command = {PanelAction::Page, settingsPage};
         }
@@ -108,23 +108,46 @@ PanelCommand menuWidgets(const Menu& snapshot, ImVec2 available, bool interactiv
                 ImGui::Spacing();
                 const bool saveSelected = snapshot.nav.selected == provider->data.count;
                 if (saveSelected) ImGui::PushStyleColor(ImGuiCol_Text, guiColor(colors.accent));
-                if (ImGui::Button("Save and close")) command = {PanelAction::Close};
+                if (ImGui::Button(utf8(menu_loc::text(L"Close")).c_str())) command = {PanelAction::Close};
                 if (saveSelected) ImGui::PopStyleColor();
             } else if (snapshot.settings()) {
-                ImGui::TextUnformatted("Menu shortcut");
+                ImGui::TextUnformatted(utf8(menu_loc::text(L"Menu shortcut")).c_str());
                 wchar_t key[40]{};
                 shortcutName(snapshot.shortcut, key);
-                const auto label = snapshot.capturing ? std::string("Cancel key capture") : std::string("Change key (") + utf8(key) + ")";
+                const auto label = snapshot.capturing ? std::string(utf8(menu_loc::text(L"Cancel key capture"))) : utf8(asi_locale::with(menu_loc::text(L"Change key (%ls)"), L"%ls", key).c_str());
+                if (snapshot.nav.selected == 0) ImGui::PushStyleColor(ImGuiCol_Text, guiColor(colors.accent));
                 if (ImGui::Button(label.c_str())) command = {PanelAction::Option, 0};
-                if (snapshot.capturing) guiDescription(L"Press the key you want to use.");
+                if (snapshot.nav.selected == 0) ImGui::PopStyleColor();
+                if (snapshot.capturing) guiDescription(menu_loc::text(L"Press the key you want to use."));
+                ImGui::Spacing();
+                const auto language = utf8(asi_locale::with(menu_loc::text(L"Language (%ls)"), L"%ls",
+                    languageName(snapshot.language)).c_str()) + (snapshot.languageOpen ? "  ▲" : "  ▼") + "###Language";
+                if (snapshot.nav.selected == languageRow) ImGui::PushStyleColor(ImGuiCol_Text, guiColor(colors.accent));
+                if (ImGui::Button(language.c_str()) && !snapshot.capturing)
+                    command = {PanelAction::Option, languageRow};
+                if (snapshot.nav.selected == languageRow) ImGui::PopStyleColor();
+                if (snapshot.languageOpen) {
+                    ImGui::Indent();
+                    for (int index = 0; index < languageCount; ++index) {
+                        ImGui::PushID(index);
+                        if (ImGui::Selectable(utf8(languageName(languages[index])).c_str(),
+                            snapshot.languageFocus == index))
+                            command = {PanelAction::Option, firstLanguageOption + index};
+                        ImGui::PopID();
+                    }
+                    ImGui::Unindent();
+                }
+                if (snapshot.nav.selected == languageRow)
+                    guiDescription(menu_loc::text(L"Choose the language for ASI mods."));
                 ImGui::Spacing();
                 ImGui::Separator();
-                guiDescription(L"Enter selects. Arrow keys move or change a setting. Backspace returns. Esc closes the menu.");
+                guiDescription(menu_loc::text(L"Enter selects. Arrow keys move or change a setting. Backspace returns. Esc closes the menu."));
             } else {
-                ImGui::TextUnformatted("Choose a mod");
-                guiDescription(L"Select a mod from the list to change its settings.");
+                ImGui::TextUnformatted(utf8(menu_loc::text(L"Choose a mod")).c_str());
+                guiDescription(menu_loc::text(L"Select a mod from the list to change its settings."));
             }
-            if (snapshot.error) ImGui::TextColored({1.0f, 0.55f, 0.47f, 1.0f}, "Could not save settings.");
+            if (snapshot.error) ImGui::TextColored({1.0f, 0.55f, 0.47f, 1.0f}, "%s",
+                utf8(menu_loc::text(L"Could not save settings.")).c_str());
         }
         ImGui::EndChild();
         ImGui::EndDisabled();
@@ -198,6 +221,21 @@ void applyPanelPalette(ImGuiStyle& style, const Palette& palette) {
     style.Colors[ImGuiCol_ResizeGripActive] = guiColor(palette.accent);
 }
 
+static ImFont* loadPanelFont(ImGuiIO& io) {
+    wchar_t windows[MAX_PATH]{};
+    const auto count = GetWindowsDirectoryW(windows, ARRAYSIZE(windows));
+    if (count && count < ARRAYSIZE(windows)) {
+        const auto fonts = std::wstring(windows, count) + L"/Fonts/";
+        for (const auto* filename : {L"segoeui.ttf", L"tahoma.ttf", L"arial.ttf"}) {
+            const auto path = fonts + filename;
+            if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                if (auto* font = io.Fonts->AddFontFromFileTTF(utf8(path.c_str()).c_str(), 16.0f)) return font;
+            }
+        }
+    }
+    return io.Fonts->AddFontDefault();
+}
+
 class ImGuiPanel {
     ComPtr<ID3D11ShaderResourceView> titleIcon;
     ImGuiContext* context{};
@@ -227,13 +265,7 @@ public:
         auto& io = ImGui::GetIO();
         io.IniFilename = nullptr;
         io.LogFilename = nullptr;
-        wchar_t windows[MAX_PATH]{};
-        const auto count = GetWindowsDirectoryW(windows, ARRAYSIZE(windows));
-        if (count && count < ARRAYSIZE(windows)) {
-            const auto font = std::wstring(windows, count) + L"/Fonts/segoeui.ttf";
-            if (GetFileAttributesW(font.c_str()) != INVALID_FILE_ATTRIBUTES)
-                io.Fonts->AddFontFromFileTTF(utf8(font.c_str()).c_str(), 16.0f);
-        }
+        loadPanelFont(io);
         auto& style = ImGui::GetStyle();
         ImGui::StyleColorsDark();
         style.WindowRounding = 4;
@@ -303,3 +335,4 @@ public:
         return true;
     }
 };
+

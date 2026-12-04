@@ -139,7 +139,6 @@ function udsTraceStatsDraw(clip, y, rows)
 }
 
 ei.InvCard.udsTraceRoot = _root;
-// Capture enough of the last selection and draw to diagnose a stale card.
 _root.udsTraceLines = [];
 _root.udsTraceLast = {};
 _root.udsTraceSequence = 0;

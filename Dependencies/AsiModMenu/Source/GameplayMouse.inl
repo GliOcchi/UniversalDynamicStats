@@ -1,6 +1,11 @@
 // Gameplay can poll the mouse without sending a window message to the overlay.
 std::atomic<HWND> mouseInputOwner{};
 std::atomic<unsigned> mouseInputSession{};
+// A cursor restore and the game's next input read can occur on different threads.
+// Give Windows time to deliver the movement from restoring the cursor and clip.
+constexpr ULONGLONG mouseHandoffMs = 40;
+std::atomic<ULONGLONG> mouseHandoffUntil{};
+std::atomic<HWND> mouseHandoffWindow{};
 Hook rawMouseBufferHook{"AssortedAsiMenu.RawMouseBuffer"};
 Hook mouseStateHooks[]{{"AssortedAsiMenu.MouseState"}, {"AssortedAsiMenu.MouseStateAlt"}};
 Hook mouseDataHooks[]{{"AssortedAsiMenu.MouseData"}, {"AssortedAsiMenu.MouseDataAlt"}};
@@ -11,14 +16,24 @@ bool ownsGameplayMouse() {
     return owner && owner == GetForegroundWindow();
 }
 
-void muteRawMouse(PRAWINPUT data, UINT bytes, UINT count) {
+bool settlingGameplayMouse() {
+    const auto window = mouseHandoffWindow.load();
+    return window && window == GetForegroundWindow() && GetTickCount64() < mouseHandoffUntil.load();
+}
+
+void muteRawMouse(PRAWINPUT data, UINT bytes, UINT count, bool movementOnly = false) {
     auto* cursor = reinterpret_cast<BYTE*>(data);
     for (UINT i = 0; i < count && bytes >= sizeof(RAWINPUTHEADER); ++i) {
         auto* record = reinterpret_cast<PRAWINPUT>(cursor);
         if (record->header.dwSize < sizeof(RAWINPUTHEADER) || record->header.dwSize > bytes) break;
         if (record->header.dwType == RIM_TYPEMOUSE &&
-            record->header.dwSize >= offsetof(RAWINPUT, data.mouse) + sizeof(RAWMOUSE))
-            record->data.mouse = {};
+            record->header.dwSize >= offsetof(RAWINPUT, data.mouse) + sizeof(RAWMOUSE)) {
+            auto& mouse = record->data.mouse;
+            if (movementOnly) {
+                mouse.lLastX = mouse.lLastY = 0;
+                mouse.usFlags &= ~(MOUSE_MOVE_ABSOLUTE | MOUSE_VIRTUAL_DESKTOP);
+            } else mouse = {};
+        }
         const auto stride = (static_cast<size_t>(record->header.dwSize) + alignof(RAWINPUT) - 1) & ~(alignof(RAWINPUT) - 1);
         if (stride > bytes) break;
         bytes -= static_cast<UINT>(stride);
@@ -29,9 +44,12 @@ void muteRawMouse(PRAWINPUT data, UINT bytes, UINT count) {
 UINT WINAPI readGameplayRawMouse(PRAWINPUT data, PUINT size, UINT headerSize) {
     const auto original = reinterpret_cast<decltype(&GetRawInputBuffer)>(rawMouseBufferHook.original);
     const auto bytes = data && size ? *size : 0;
+    const bool settling = bytes && settlingGameplayMouse();
     const auto result = original(data, size, headerSize);
-    if (result && result != static_cast<UINT>(-1) && bytes && ownsGameplayMouse())
-        muteRawMouse(data, bytes, result);
+    if (result && result != static_cast<UINT>(-1) && bytes) {
+        if (ownsGameplayMouse()) muteRawMouse(data, bytes, result);
+        else if (settling || settlingGameplayMouse()) muteRawMouse(data, bytes, result, true);
+    }
     return result;
 }
 
@@ -53,7 +71,7 @@ struct AbsoluteMousePosition {
     unsigned session{};
     std::array<LONG, 3> axes{};
 
-    void hold(IUnknown* current, unsigned menuSession, void* output, DWORD size) {
+    void hold(IUnknown* current, unsigned menuSession, void* output, DWORD size, bool movementOnly = false) {
         static_assert(offsetof(DIMOUSESTATE, rgbButtons) == sizeof(LONG) * 3);
         constexpr auto buttonOffset = offsetof(DIMOUSESTATE, rgbButtons);
         if (device != current || session != menuSession) {
@@ -61,9 +79,9 @@ struct AbsoluteMousePosition {
             session = menuSession;
             std::memcpy(axes.data(), output, buttonOffset);
         } else {
-            std::memcpy(output, axes.data(), buttonOffset);
+            std::memcpy(output, axes.data(), movementOnly ? sizeof(LONG) * 2 : buttonOffset);
         }
-        std::memset(static_cast<BYTE*>(output) + buttonOffset, 0, size - buttonOffset);
+        if (!movementOnly) std::memset(static_cast<BYTE*>(output) + buttonOffset, 0, size - buttonOffset);
     }
 };
 
@@ -81,27 +99,48 @@ bool usesRelativeAxes(IUnknown* device) {
 template<unsigned index>
 HRESULT STDMETHODCALLTYPE readMouseState(IUnknown* device, DWORD size, void* output) {
     const auto original = reinterpret_cast<MouseState>(mouseStateHooks[index].original);
+    const bool settling = settlingGameplayMouse();
     const auto result = original(device, size, output);
-    if (SUCCEEDED(result) && output && (size == sizeof(DIMOUSESTATE) || size == sizeof(DIMOUSESTATE2)) &&
-        ownsGameplayMouse() && isMouseDevice(device)) {
-        if (usesRelativeAxes(device)) std::memset(output, 0, size);
+    if (FAILED(result) || !output || (size != sizeof(DIMOUSESTATE) && size != sizeof(DIMOUSESTATE2))) return result;
+    const bool muted = ownsGameplayMouse();
+    if ((muted || settling || settlingGameplayMouse()) && isMouseDevice(device)) {
+        if (usesRelativeAxes(device)) std::memset(output, 0, muted ? size : sizeof(LONG) * 2);
         else {
             thread_local AbsoluteMousePosition position;
-            position.hold(device, mouseInputSession.load(std::memory_order_relaxed), output, size);
+            position.hold(device, mouseInputSession.load(std::memory_order_relaxed), output, size, !muted);
         }
     }
     return result;
 }
 
+DWORD keepBufferedMouseButtonsAndWheel(DIDEVICEOBJECTDATA* events, DWORD count) {
+    const auto kept = std::remove_if(events, events + count, [](const auto& event) {
+        return event.dwOfs == DIMOFS_X || event.dwOfs == DIMOFS_Y;
+    });
+    return static_cast<DWORD>(kept - events);
+}
+
+HRESULT discardBufferedMouse(MouseData read, IUnknown* device, DWORD size, DWORD& count) {
+    // The game can stop reading as soon as we return zero events. Discard
+    // the entire queue, even when the caller only requests one item.
+    DWORD discarded = INFINITE;
+    const auto result = read(device, size, nullptr, &discarded, 0);
+    if (FAILED(result)) return result;
+    count = 0;
+    return DI_OK;
+}
+
 template<unsigned index>
 HRESULT STDMETHODCALLTYPE readMouseData(IUnknown* device, DWORD size, DIDEVICEOBJECTDATA* data, DWORD* count, DWORD flags) {
     const auto original = reinterpret_cast<MouseData>(mouseDataHooks[index].original);
-    const bool blocked = count && ownsGameplayMouse() && isMouseDevice(device);
-    // Drain buffered deltas so there is no camera jump when the menu closes.
-    const auto result = original(device, size, data, count, blocked && data ? flags & ~DIGDD_PEEK : flags);
-    if (!blocked || FAILED(result)) return result;
-    *count = 0;
-    return DI_OK;
+    if (count && ownsGameplayMouse() && isMouseDevice(device))
+        return discardBufferedMouse(original, device, size, *count);
+    const bool settling = count && data && settlingGameplayMouse();
+    const auto result = original(device, size, data, count, flags);
+    if (FAILED(result)) return result;
+    if (count && data && size == sizeof(*data) && (settling || settlingGameplayMouse()) && isMouseDevice(device))
+        *count = keepBufferedMouseButtonsAndWheel(data, *count);
+    return result;
 }
 
 template<class Factory, class Device>
@@ -143,3 +182,4 @@ bool stopGameplayMouse(ISharedProxyInterface& spi) {
     if (removed) triedDirectMouse = false;
     return removed;
 }
+

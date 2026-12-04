@@ -1,7 +1,6 @@
 Texture2D panel : register(t0);
 SamplerState panelSampler : register(s0);
 
-// The settings panel is drawn as a textured quad.
 struct Vertex {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;

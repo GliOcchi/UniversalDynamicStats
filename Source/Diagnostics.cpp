@@ -72,7 +72,6 @@ std::string statsJson(const WeaponStats& stats) {
 #endif
 }
 
-// Read the known INI keys and leave unrelated sections available for round-tripping.
 std::optional<Settings> parseSettings(std::string_view text) {
     if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3);
     Settings out;
@@ -129,7 +128,6 @@ std::optional<Settings> parseSettings(std::string_view text) {
     return out;
 }
 
-// Change only the options edited in this settings session.
 std::string updateDisplayIni(std::string_view text,unsigned display,unsigned changed,std::optional<unsigned> hotkey) {
     struct Edit { std::string_view key, value; };
     std::array<Edit,std::size(displayKeys)+1> edits{};
@@ -207,3 +205,4 @@ std::string snapshotJson(const Snapshot& s) {
     return out+"}";
 }
 }
+

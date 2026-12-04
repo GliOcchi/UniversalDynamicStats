@@ -1,7 +1,6 @@
 Texture2D panel : register(t0);
 SamplerState panelSampler : register(s0);
 
-// Draw the shared settings panel and captions with the same texture pass.
 struct Vertex {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;

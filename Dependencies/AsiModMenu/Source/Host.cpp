@@ -1,3 +1,4 @@
+#include "MenuRussian.hpp"
 #include <windows.h>
 #include "EmbeddedMenu.hpp"
 #include "ModMenuCatalog.hpp"
@@ -54,9 +55,21 @@ constexpr int firstRowY = 42, rowHeight = 31, rowBodyHeight = 28, panelWidth = 4
 constexpr int rowInset = 9, footerInset = 13, footerFontHeight = -15, footerHeight = 60;
 constexpr int panelHeight = firstRowY + rowHeight * asi_menu::shownRows + footerHeight;
 constexpr int settingsPage = -2;
+constexpr int languageRow = 1;
 constexpr const wchar_t* settingLabels[]{
-    L"Open / close menu", L"Move selection", L"Select / change", L"Back", L"Close"
+    L"Open / close menu", L"Language", L"Move selection", L"Select / change", L"Back", L"Close"
 };
+constexpr asi_locale::Mode languages[]{
+    asi_locale::Mode::Auto, asi_locale::Mode::English, asi_locale::Mode::Russian
+};
+constexpr int firstLanguageOption = languageRow + 1;
+constexpr int languageCount = ARRAYSIZE(languages);
+
+const wchar_t* languageName(asi_locale::Mode mode) {
+    if (mode == asi_locale::Mode::English) return L"English";
+    if (mode == asi_locale::Mode::Russian) return L"Русский";
+    return menu_loc::text(L"Automatic");
+}
 constexpr int headerIconSize = 18;
 constexpr int headerIconX = panelWidth - 60;
 constexpr RECT backButton{8, 7, 31, 30};
@@ -69,13 +82,16 @@ using CreateSwapChain = HRESULT (STDMETHODCALLTYPE*)(IDXGIFactory*, IUnknown*, D
 using CreateSwapChainForHwnd = HRESULT (STDMETHODCALLTYPE*)(IDXGIFactory2*, IUnknown*, HWND,
     const DXGI_SWAP_CHAIN_DESC1*, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC*, IDXGIOutput*, IDXGISwapChain1**);
 
-enum class Action { None, Close, Back, Rebind, SwitchPage };
+enum class Action { None, Apply, Close, Back, Rebind, SwitchPage, ChangeLanguage };
 
 struct Menu {
     HWND game{};
     std::vector<MenuProvider> providers;
     asi_menu::Navigation nav;
     unsigned values{}, shortcut{VK_F11}, requestedShortcut{};
+    asi_locale::Mode language{}, requestedLanguage{};
+    bool languageOpen{};
+    int languageFocus{};
     bool visible{}, drawn{}, saving{}, error{}, capturing{}, shortcutArmed{};
     Action action{};
     SIZE frame{};
@@ -89,7 +105,7 @@ struct Menu {
     }
     bool settings() const { return nav.page == settingsPage; }
     int rowCount() const {
-        if (settings()) return ARRAYSIZE(settingLabels);
+        if (settings()) return ARRAYSIZE(settingLabels) + (languageOpen ? languageCount : 0);
         if (const auto* page = provider()) return static_cast<int>(page->data.count) + 1;
         return static_cast<int>(providers.size()) + 1;
     }
@@ -97,6 +113,7 @@ struct Menu {
         return firstRowY + rowHeight * (std::min)(rowCount(), asi_menu::shownRows) + footerHeight;
     }
     void back() {
+        languageOpen = false;
         if (settings()) {
             nav.page = -1;
             nav.selected = static_cast<int>(providers.size());
@@ -186,7 +203,7 @@ void shortcutName(unsigned key, wchar_t (&name)[40]) {
     if (key >= VK_F1 && key <= VK_F24) {
         swprintf_s(name, L"F%u", key - VK_F1 + 1);
     } else if (key == VK_SNAPSHOT) {
-        wcscpy_s(name, L"Print Screen");
+        wcscpy_s(name, menu_loc::text(L"Print Screen"));
     } else {
         const auto scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC_EX);
         // Windows can return the keypad scan code without the E0 prefix for these keys.
@@ -194,30 +211,31 @@ void shortcutName(unsigned key, wchar_t (&name)[40]) {
         const bool extended = navigationKey || (scan & 0xff00) != 0;
         const auto location = static_cast<LONG>(((scan & 0xff) << 16) | (extended ? 1u << 24 : 0));
         if (!scan || !GetKeyNameTextW(location, name, ARRAYSIZE(name)))
-            swprintf_s(name, L"Key %02X", key);
+            swprintf_s(name, menu_loc::text(L"Key %02X"), key);
     }
 }
 
 const wchar_t* selectedDescription(const Menu& menu) {
-    if (menu.error) return L"Could not save settings.";
+    if (menu.error) return menu_loc::text(L"Could not save settings.");
     const auto row = menu.nav.selected;
     if (menu.settings()) {
         switch (row) {
-        case 0: return menu.capturing ? L"Press a key. Right-click or click this row again to cancel."
-                                      : L"Select this row and press the key you want to open and close the menu.";
-        case 1: return L"Up / Down or NumPad 8 / 2 move between options.";
-        case 2: return L"Enter or Space activates the selected row. Left / Right changes a switch.";
-        case 3: return L"Backspace saves and returns to the list. On the list, it closes the menu.";
-        case 4: return L"Esc or the assigned menu key closes the menu. Backspace always returns from a page.";
+        case 0: return menu.capturing ? menu_loc::text(L"Press a key. Right-click or click this row again to cancel.")
+                                      : menu_loc::text(L"Select this row and press the key you want to open and close the menu.");
+        case languageRow: return menu_loc::text(L"Choose the language for ASI mods.");
+        case 2: return menu_loc::text(L"Up / Down or NumPad 8 / 2 move between options.");
+        case 3: return menu_loc::text(L"Enter or Space activates the selected row. Left / Right changes a switch.");
+        case 4: return menu_loc::text(L"Backspace returns to the list. On the list, it closes the menu.");
+        case 5: return menu_loc::text(L"Esc or the assigned menu key closes the menu. Backspace always returns from a page.");
         }
     }
     if (const auto* page = menu.provider()) {
-        if (row >= static_cast<int>(page->data.count)) return L"Save your changes and close the menu.";
+        if (row >= static_cast<int>(page->data.count)) return menu_loc::text(L"Close the menu.");
         return page->descriptions[row].c_str();
     }
-    if (row == static_cast<int>(menu.providers.size())) return L"View the controls or change the menu shortcut.";
+    if (row == static_cast<int>(menu.providers.size())) return menu_loc::text(L"View the controls or change the menu shortcut.");
     const auto& description = menu.providers[row].description;
-    return description.empty() ? L"Open this mod's settings." : description.c_str();
+    return description.empty() ? menu_loc::text(L"Open this mod's settings.") : description.c_str();
 }
 
 void paintCheckbox(HDC dc, int x, int y, bool checked) {
@@ -256,7 +274,7 @@ void paint(HDC dc, const Menu& menu) {
         fill(dc, backButton, colors.field);
         label(dc, L"‹", backButton, colors.text, DT_CENTER);
     }
-    providerLabel(dc, menu.settings() ? L"Settings" : provider ? provider->data.title : L"ASI Mod Settings",
+    providerLabel(dc, menu.settings() ? menu_loc::text(L"Settings") : provider ? provider->data.title : menu_loc::text(L"ASI Mod Settings"),
         titleArea, footer);
     if (const auto icon = gameHeaderIcon())
         DrawIconEx(dc, headerIconX, 9, icon, headerIconSize, headerIconSize, 0, nullptr, DI_NORMAL);
@@ -269,7 +287,10 @@ void paint(HDC dc, const Menu& menu) {
     for (int row = first; row < last; ++row) {
         const long y = firstRowY + rowHeight * (row - first);
         const long bottom = y + rowBodyHeight;
-        const bool selected = menu.nav.selected == row;
+        const auto languageOption = row - firstLanguageOption;
+        const bool inLanguageList = menu.settings() && menu.languageOpen && row >= firstLanguageOption;
+        const bool languageChoice = inLanguageList && languageOption < languageCount;
+        const bool selected = languageChoice ? menu.languageFocus == languageOption : menu.nav.selected == row;
         const bool option = provider && row < static_cast<int>(provider->data.count);
         const bool toggle = option && !(provider->actions & (1u << row));
         const bool close = provider && !option;
@@ -279,24 +300,33 @@ void paint(HDC dc, const Menu& menu) {
         if (selected) fill(dc, {rowInset, y, rowInset + 2, bottom}, colors.accent);
         const RECT text{17, y, panelWidth - 18, bottom};
         if (menu.settings()) {
-            label(dc, settingLabels[row], text, colors.text);
+            if (languageChoice) {
+                const auto language = languages[languageOption];
+                label(dc, languageName(language), {31, y, panelWidth - 18, bottom}, colors.text);
+                if (menu.language == language) label(dc, L"✓", text, colors.accent, DT_RIGHT);
+                continue;
+            }
+            label(dc, menu_loc::text(settingLabels[inLanguageList ? row - languageCount : row]), text, colors.text);
             if (row == 0) {
                 wchar_t key[40]{};
                 shortcutName(menu.shortcut, key);
                 const RECT keyBox{panelWidth - 134, y + 3, panelWidth - 15, bottom - 3};
                 fill(dc, keyBox, colors.background);
-                label(dc, menu.capturing ? L"Press a key…" : key, keyBox, colors.accent, DT_CENTER | DT_END_ELLIPSIS);
+                label(dc, menu.capturing ? menu_loc::text(L"Press a key…") : key, keyBox, colors.accent, DT_CENTER | DT_END_ELLIPSIS);
+            } else if (row == languageRow) {
+                const std::wstring value = std::wstring(languageName(menu.language)) + (menu.languageOpen ? L"  ▴" : L"  ▾");
+                label(dc, value.c_str(), text, colors.accent, DT_RIGHT);
             }
         } else if (!provider) {
             const auto* name = row == static_cast<int>(menu.providers.size())
-                ? L"Settings" : menu.providers[row].data.title;
+                ? menu_loc::text(L"Settings") : menu.providers[row].data.title;
             providerLabel(dc, name, {17, y, providerTitleRight, bottom}, footer);
             label(dc, L"›", text, selected ? colors.accent : colors.hint, DT_RIGHT);
         } else if (toggle) {
             paintCheckbox(dc, 17, y + (rowBodyHeight - 16) / 2, (menu.values & (1u << row)) != 0);
             label(dc, provider->data.labels[row], {42, y, panelWidth - 18, bottom}, colors.text, DT_END_ELLIPSIS);
         } else if (close) {
-            label(dc, L"Save and close", text, colors.text, DT_CENTER);
+            label(dc, menu_loc::text(L"Close"), text, colors.text, DT_CENTER);
         } else {
             label(dc, provider->data.labels[row], {17, y, providerTitleRight, bottom}, colors.text, DT_END_ELLIPSIS);
             label(dc, L"›", text, colors.accent, DT_RIGHT);
@@ -496,6 +526,18 @@ struct Hook {
 #include "MouseCapture.inl"
 #include "GameplayMouse.inl"
 
+void returnMenuMouse(bool settle = true) {
+    const auto window = mouseInputOwner.load(std::memory_order_relaxed);
+    // Keep gameplay input muted until the cursor is back at the gameplay position.
+    updateMouseCapture(nullptr);
+    if (settle && window && window == GetForegroundWindow()) {
+        mouseHandoffUntil.store(GetTickCount64() + mouseHandoffMs);
+        mouseHandoffWindow.store(window);
+    } else mouseHandoffWindow.store(nullptr);
+    mouseInputOwner.store(nullptr, std::memory_order_relaxed);
+    requestNativePointer(nullptr);
+}
+
 std::mutex hookMutex;
 ISharedProxyInterface* settingsSPI{};
 HMODULE graphicsFactoryModule{};
@@ -596,11 +638,23 @@ int clickedControl(const MSG& message) {
 
 void toggleKeyCapture();
 
+void chooseLanguage(int index) {
+    menu.languageOpen = false;
+    menu.requestedLanguage = languages[index];
+    if (menu.requestedLanguage != menu.language) menu.action = Action::ChangeLanguage;
+    menu.error = false;
+    ++revision;
+}
+
 void activate(bool select) {
     const auto* page = menu.provider();
     const auto selected = menu.nav.selected;
     if (menu.settings()) {
-        if (select && (selected == 0 || menu.imguiDrawn)) toggleKeyCapture();
+        if (select && selected == 0) toggleKeyCapture();
+        if (select && selected == languageRow) {
+            menu.languageOpen = true;
+            menu.languageFocus = static_cast<int>(menu.language);
+        }
     } else if (!page) {
         if (!select) return;
         if (selected == static_cast<int>(menu.providers.size())) menu.nav.enter(settingsPage);
@@ -612,6 +666,7 @@ void activate(bool select) {
             menu.closeOrBack(Action::Close);
         } else {
             menu.values ^= 1u << selected;
+            menu.action = Action::Apply;
         }
     } else if (select) {
         menu.closeOrBack(Action::Close);
@@ -629,11 +684,21 @@ void toggleKeyCapture() {
 bool activateControl(int hit) {
     if (hit == closeHit || hit == backHit) {
         menu.capturing = false;
+        menu.languageOpen = false;
         menu.closeOrBack(hit == closeHit ? Action::Close : Action::Back);
         return true;
     }
     if (menu.capturing) {
         if (hit == 0) toggleKeyCapture();
+        return true;
+    }
+    if (menu.languageOpen) {
+        const int option = hit - firstLanguageOption;
+        if (option >= 0 && option < languageCount) chooseLanguage(option);
+        else {
+            menu.languageOpen = false;
+            ++revision;
+        }
         return true;
     }
     if (hit == noHit) return false;
@@ -670,13 +735,32 @@ bool handleInput(const MSG& message) {
         if (initialKey && menu.shortcutArmed) menu.closeOrBack(Action::Close);
         return true;
     }
+    if (menu.languageOpen) {
+        switch (message.wParam) {
+        case VK_DOWN: case VK_NUMPAD2: case VK_RIGHT:
+            menu.languageFocus = (menu.languageFocus + 1) % languageCount;
+            break;
+        case VK_UP: case VK_NUMPAD8: case VK_LEFT:
+            menu.languageFocus = (menu.languageFocus + languageCount - 1) % languageCount;
+            break;
+        case VK_RETURN: case VK_SPACE:
+            if (initialKey) chooseLanguage(menu.languageFocus);
+            break;
+        case VK_BACK: case VK_ESCAPE:
+            if (initialKey) menu.languageOpen = false;
+            break;
+        default: return false;
+        }
+        ++revision;
+        return true;
+    }
     switch (message.wParam) {
     case VK_UP:
     case VK_DOWN:
     case VK_NUMPAD8:
     case VK_NUMPAD2:
-        if (menu.settings() && menu.imguiDrawn) return true;
-        menu.nav.move(menu.rowCount(), message.wParam == VK_DOWN || message.wParam == VK_NUMPAD2 ? 1 : -1);
+        menu.nav.move(menu.settings() && menu.imguiDrawn ? languageRow + 1 : menu.rowCount(),
+            message.wParam == VK_DOWN || message.wParam == VK_NUMPAD2 ? 1 : -1);
         ++revision;
         return true;
     case VK_ESCAPE:
@@ -763,13 +847,16 @@ void pollMenuInput(HWND foreground, ULONGLONG now) {
 }
 
 bool capturePanelMouse(const MSG& message) {
-    if (!menu.visible || !menu.imguiDrawn || menu.game != GetForegroundWindow() ||
+    if (!menu.game || menu.game != GetForegroundWindow() ||
         (message.hwnd != menu.game && !IsChild(menu.game, message.hwnd))) return false;
-    if (message.message == WM_MOUSEWHEEL) {
+    const bool inPanel = menu.visible && menu.imguiDrawn;
+    if (!inPanel && !settlingGameplayMouse()) return false;
+    if (inPanel && message.message == WM_MOUSEWHEEL) {
         menu.wheel += GET_WHEEL_DELTA_WPARAM(message.wParam);
         return true;
     }
-    if (message.message >= WM_MOUSEFIRST && message.message <= WM_MOUSELAST &&
+    if (message.message == WM_MOUSEMOVE) return true;
+    if (inPanel && message.message >= WM_MOUSEFIRST && message.message <= WM_MOUSELAST &&
         message.message != WM_LBUTTONDOWN && !(message.message == WM_RBUTTONDOWN && menu.capturing))
         return true;
     if (message.message != WM_INPUT) return false;
@@ -779,8 +866,9 @@ bool capturePanelMouse(const MSG& message) {
             sizeof(RAWINPUTHEADER)) == static_cast<UINT>(-1) || input.header.dwType != RIM_TYPEMOUSE)
         return false;
     const auto& mouse = input.data.mouse;
+    if (!inPanel && mouse.usButtonFlags) return false;
     CURSORINFO cursor{sizeof(CURSORINFO)};
-    if (!menu.ownsCursor && (mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0 && (mouse.lLastX || mouse.lLastY) &&
+    if (inPanel && !menu.ownsCursor && (mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0 && (mouse.lLastX || mouse.lLastY) &&
         GetCursorInfo(&cursor) && !(cursor.flags & CURSOR_SHOWING)) {
         menu.rawCursor = true;
         menu.rawMotion.x += mouse.lLastX;
@@ -919,7 +1007,8 @@ bool drawSettings(IDXGISwapChain* swap, UINT flags) {
     std::lock_guard guard(menuMutex);
     if (menu.visible && menu.game == window && menu.session == snapshot.session) {
         menu.imguiDrawn = imguiDrawn;
-        mouseInputOwner.store(imguiDrawn ? window : nullptr, std::memory_order_relaxed);
+        if (imguiDrawn) mouseInputOwner.store(window, std::memory_order_relaxed);
+        else if (mouseInputOwner.load(std::memory_order_relaxed)) returnMenuMouse();
         if (drawn) {
             menu.drawn = true;
             menu.frame = {static_cast<long>(frameDesc.Width), static_cast<long>(frameDesc.Height)};
@@ -935,12 +1024,12 @@ bool drawSettings(IDXGISwapChain* swap, UINT flags) {
                 if (menu.nav.page != command.index) {
                     menu.requestedPage = command.index;
                     menu.capturing = false;
+                    menu.languageOpen = false;
                     menu.closeOrBack(Action::SwitchPage);
                 }
                 break;
             case PanelAction::Option:
-                menu.nav.selected = command.index;
-                activate(true);
+                activateControl(command.index);
                 break;
             }
         }
@@ -1159,6 +1248,7 @@ bool saveShortcut(const wchar_t* path, unsigned key) {
 
 void showSettings(HWND window, std::vector<MenuProvider> providers) {
     std::lock_guard guard(menuMutex);
+    mouseHandoffWindow.store(nullptr);
     std::wstring last;
     if (const auto* page = menu.provider()) last = page->data.id;
     menu.providers = std::move(providers);
@@ -1171,7 +1261,9 @@ void showSettings(HWND window, std::vector<MenuProvider> providers) {
     } else if (!menu.settings()) menu.nav.page = -1;
     menu.nav.selected = (std::clamp)(menu.nav.selected, 0, menu.rowCount() - 1);
     menu.game = window;
+    menu.language = asi_locale::mode();
     menu.visible = true;
+    menu.languageOpen = false;
     menu.drawn = menu.error = menu.capturing = menu.shortcutArmed = false;
     menu.imguiDrawn = menu.mousePress = menu.rawCursor = menu.ownsCursor = false;
     menu.rawMotion = {};
@@ -1205,6 +1297,7 @@ void pumpSettings(const wchar_t* settingPath = L"") {
     MenuProvider provider;
     bool hasProvider{};
     unsigned values{}, newShortcut{};
+    asi_locale::Mode newLanguage{};
     Action action{};
     {
         std::lock_guard guard(menuMutex);
@@ -1214,6 +1307,8 @@ void pumpSettings(const wchar_t* settingPath = L"") {
         menu.saving = true;
         if (action == Action::Rebind) {
             newShortcut = menu.requestedShortcut;
+        } else if (action == Action::ChangeLanguage) {
+            newLanguage = menu.requestedLanguage;
         } else if (const auto* current = menu.provider()) {
             provider = *current;
             values = menu.values;
@@ -1221,8 +1316,13 @@ void pumpSettings(const wchar_t* settingPath = L"") {
         }
     }
     bool saved = true;
+    std::vector<MenuProvider> localizedProviders;
     if (action == Action::Rebind) {
         saved = saveShortcut(settingPath, newShortcut);
+    } else if (action == Action::ChangeLanguage) {
+        const auto path = asi_locale::settingsPath();
+        saved = *settingPath && asi_locale::saveMode(path.c_str(), newLanguage);
+        if (saved) localizedProviders = discoverMenuProviders(true);
     } else if (hasProvider) {
         const auto changed = values ^ provider.data.values;
         if (changed) saved = saveMenuProvider(provider, changed, values, 0);
@@ -1230,7 +1330,14 @@ void pumpSettings(const wchar_t* settingPath = L"") {
     std::lock_guard guard(menuMutex);
     menu.saving = false;
     menu.error = !saved;
-    if (action == Action::Rebind) {
+    if (!saved && action == Action::Apply && hasProvider)
+        menu.values = provider.data.values;
+    if (action == Action::ChangeLanguage) {
+        if (saved) {
+            menu.language = newLanguage;
+            menu.providers = std::move(localizedProviders);
+        }
+    } else if (action == Action::Rebind) {
         if (saved) {
             menu.shortcut = newShortcut;
             menu.shortcutArmed = false;
@@ -1243,10 +1350,10 @@ void pumpSettings(const wchar_t* settingPath = L"") {
         } else if (action == Action::SwitchPage) {
             if (menu.requestedPage == settingsPage) menu.nav.enter(settingsPage);
             else menu.showProvider(menu.requestedPage);
-        } else {
+        } else if (action == Action::Close) {
+            returnMenuMouse();
             visibleWindow.store(nullptr);
-            mouseInputOwner.store(nullptr, std::memory_order_relaxed);
-            menu.visible = menu.drawn = false;
+            menu.visible = menu.drawn = menu.ownsCursor = false;
             panelPixels.reset();
         }
     }
@@ -1254,9 +1361,8 @@ void pumpSettings(const wchar_t* settingPath = L"") {
 }
 
 bool stopInGameSettings(ISharedProxyInterface& spi) {
-    mouseInputOwner.store(nullptr, std::memory_order_relaxed);
+    returnMenuMouse(false);
     if (!releaseNativePointer()) return false;
-    updateMouseCapture(nullptr);
     mouseHooksReady = false;
     if (inputHook && !UnhookWindowsHookEx(inputHook)) return false;
     inputHook = nullptr;
@@ -1344,7 +1450,6 @@ DWORD WINAPI runMenu(void* context) noexcept {
             }
             if (!owner) {
                 if (!preferred) continue;
-                // The lease keeps the retiring host's hooks from overlapping the new owner.
                 const auto result = WaitForSingleObject(lease, 0);
                 if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED) continue;
                 owner = true;
@@ -1436,4 +1541,9 @@ bool asi_menu::stop() noexcept {
         menuThread = menuStop = nullptr;
     }
     return true;
+}
+
+extern "C" __declspec(dllexport) void AssortedAsiMenuRefreshLanguageV1() noexcept {
+    try { asi_locale::refreshMode(); }
+    catch (...) {}
 }

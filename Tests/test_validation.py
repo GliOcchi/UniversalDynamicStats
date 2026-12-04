@@ -15,7 +15,7 @@ class ValidationTests(unittest.TestCase):
         flags, min_spi = ctypes.c_int(), ctypes.c_int()
         mod.SpiSupportDecl(*(ctypes.byref(v) for v in (name,author,version,flags,min_spi)))
         self.assertEqual((name.value,version.value,flags.value,min_spi.value),
-                         ("Universal Dynamic Stats","1.5.14",(1<<1)|(1<<2)|(1<<3),3))
+                         ("Universal Dynamic Stats","1.5.25",(1<<1)|(1<<2)|(1<<3),3))
         for entry in ("SpiShouldPreload","SpiShouldSpawnThread","SpiOnAttach","SpiOnDetach"):
             getattr(mod,entry).restype = ctypes.c_bool
         mod.SpiOnAttach.argtypes = (ctypes.c_void_p,)
@@ -89,7 +89,7 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(publish("Offline", 7, 1000), 0)
         self.assertNotIn("Settings hotkey".encode("utf-16-le"), binary)
         self.assertNotIn("Back to mods".encode("utf-16-le"), binary)
-        for label in ("Open / close menu", "Move selection", "Save and close"):
+        for label in ("Open / close menu", "Move selection", "Close the menu.", "Закрыть меню."):
             marker = label.encode("utf-16-le")
             self.assertTrue(marker in binary, label)
         description = mod.AssortedAsiMenuDescribeOptionV1

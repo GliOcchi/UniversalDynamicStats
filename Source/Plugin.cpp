@@ -13,6 +13,7 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <cstring>
@@ -82,7 +83,6 @@ unsigned settingsFunctionKey(unsigned flags) {
 }
 unsigned settingsVirtualKey(unsigned flags) { return VK_F1+settingsFunctionKey(flags)-1; }
 
-// Read game objects on the game thread. The worker handles disk I/O.
 void tick(void* engine, float delta) {
     reinterpret_cast<Tick>(original)(engine,delta);
     const unsigned flags = options.load(std::memory_order_relaxed);
@@ -142,6 +142,7 @@ struct FileState {
     std::optional<fs::file_time_type> candidate, processed;
 };
 enum class IniState { Unchanged, Defaults, Loaded, Invalid, Unreadable };
+std::mutex settingsMutex;
 unsigned optionFlags(const uds::Settings& settings) {
     unsigned flags=(settings.enabled ? 1u : 0u) | settings.display | (settings.hotkey<<hotkeyShift);
 #ifdef UDS_LE3_DIAGNOSTICS
@@ -149,8 +150,8 @@ unsigned optionFlags(const uds::Settings& settings) {
 #endif
     return flags;
 }
-// Keep the last valid settings if an edit is incomplete or cannot be read.
 IniState reload(const fs::path& path, FileState& state, bool startup = false) {
+    std::lock_guard lock(settingsMutex);
     std::error_code ec;
     auto modified = fs::last_write_time(path,ec);
     if (ec) {
@@ -174,6 +175,7 @@ IniState reload(const fs::path& path, FileState& state, bool startup = false) {
 
 bool saveDisplaySettings(const fs::path& path, unsigned initial, unsigned draft,
     unsigned initialHotkey, unsigned hotkey) {
+    std::lock_guard lock(settingsMutex);
     const auto result=uds::saveSettingsFile(path,initial,draft,initialHotkey,hotkey);
     if (result.updated) options.store(optionFlags(*result.updated));
     return result.success;
@@ -284,7 +286,6 @@ DWORD WINAPI runWorker(void*) noexcept {
     return 0;
 }
 
-// Alternate builds must match a known fingerprint before backend setup.
 bool matchesAlternateExecutable() noexcept {
     try {
         wchar_t path[32768]{};
@@ -345,6 +346,11 @@ bool attachFailure([[maybe_unused]] const char* reason) noexcept {
 }
 
 namespace uds {
+bool saveMenuSettings(const fs::path& path, unsigned initial, unsigned draft,
+    unsigned initialHotkey, unsigned hotkey) {
+    return saveDisplaySettings(path, initial, draft, initialHotkey, hotkey);
+}
+
 bool attachBackend(ISharedProxyInterface* InterfacePtr,HMODULE dll) {
     if (installed || !dll) return attachFailure("Backend is already installed or has no module handle.");
     module=dll;
@@ -467,3 +473,4 @@ bool detachBackend(ISharedProxyInterface* InterfacePtr) {
     return true;
 }
 }
+

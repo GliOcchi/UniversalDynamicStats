@@ -29,10 +29,9 @@ If you used the private build that shipped `AssortedAsiMenu.asi` separately,
 update any other participating mods to their embedded-menu builds and remove
 that old file from each affected game's ASI folder before launching.
 
-Press **F11** and select **Universal Dynamic Stats** in the sidebar. The menu
-lists compatible installed ASIs and accepts mouse and keyboard input during
-gameplay. To change the shortcut, select **Menu settings** in the sidebar and
-click **Change key**. Each game reads its own INI beside its ASI.
+Press **F11** and select **Universal Dynamic Stats** from the list. The menu accepts mouse and
+keyboard input during gameplay. Open **Settings** to change the menu key
+or choose Automatic, English, or Russian. Changes are saved for the current game.
 
 - In LE1, **Show extra stats** toggles the added numeric rows. The main stats still update with equipment changes. The corresponding INI setting is `[Display] ShowExtraStats`, enabled by default.
 - In LE2 and LE3, RPM and damage rounding default to enabled. Both additional rate displays also default to enabled in LE2.
@@ -44,6 +43,7 @@ Close the game and remove `DynamicStats.asi` from its `ASI` folder. You can also
 ## Credits
 
 - Universal Dynamic Stats by **GliOcchi**.
+- Russian localisation by **Farhabon**.
 - [LExSDKv2](https://github.com/llamathings/LExSDKv2) by llamathings and contributors.
 - [ME3Tweaks](https://me3tweaks.com/) for the ASI loader and modding tools.
 - [Dear ImGui](https://github.com/ocornut/imgui) by Omar Cornut and contributors.

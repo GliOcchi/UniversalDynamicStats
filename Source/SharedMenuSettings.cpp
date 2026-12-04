@@ -1,3 +1,4 @@
+#include "UdsRussian.hpp"
 #include "AsiModMenu.hpp"
 #include "SettingsFile.hpp"
 
@@ -5,6 +6,9 @@
 #include <cwchar>
 
 namespace uds {
+bool saveMenuSettings(const std::filesystem::path& path, unsigned initial, unsigned draft,
+    unsigned initialHotkey, unsigned hotkey);
+
 namespace {
 struct Toggle { const wchar_t* label; unsigned flag; const wchar_t* description; };
 #if defined(SDK_TARGET_LE1)
@@ -31,8 +35,8 @@ std::filesystem::path menuSettingsPath(HMODULE module) {
 }
 
 const wchar_t* describeSharedOption(uint32_t index) {
-    if (index == asi_menu::providerDescription) return L"Configure the extra weapon and equipment stats shown by UDS.";
-    return index < std::size(toggles) ? toggles[index].description : nullptr;
+    if (index == asi_menu::providerDescription) return uds_loc::text(L"Configure the extra weapon and equipment stats shown by UDS.");
+    return index < std::size(toggles) ? uds_loc::text(toggles[index].description) : nullptr;
 }
 
 bool describeSharedMenu(HMODULE module, asi_menu::ProviderV1& result) {
@@ -46,9 +50,9 @@ bool describeSharedMenu(HMODULE module, asi_menu::ProviderV1& result) {
     result.priority = 300;
     result.hotkey = settings.hotkey;
     wcscpy_s(result.id, L"universal-dynamic-stats");
-    wcscpy_s(result.title, L"Universal Dynamic Stats");
+    wcscpy_s(result.title, uds_loc::text(L"Universal Dynamic Stats"));
     for (unsigned i = 0; i < result.count; ++i) {
-        wcscpy_s(result.labels[i], toggles[i].label);
+        wcscpy_s(result.labels[i], uds_loc::text(toggles[i].label));
         if (settings.display & toggles[i].flag) result.values |= 1u << i;
     }
     return true;
@@ -66,6 +70,6 @@ bool saveSharedMenu(HMODULE module, unsigned changed, unsigned values, unsigned 
         if (values & (1u << i)) next |= toggles[i].flag;
         else next &= ~toggles[i].flag;
     }
-    return saveSettingsFile(path, current.display, next, current.hotkey, hotkey ? hotkey : current.hotkey).success;
+    return saveMenuSettings(path, current.display, next, current.hotkey, hotkey ? hotkey : current.hotkey);
 }
 }

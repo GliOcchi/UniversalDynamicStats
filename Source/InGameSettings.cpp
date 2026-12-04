@@ -409,7 +409,6 @@ std::shared_ptr<Renderer> prepareOnPresentThread(const ComPtr<ID3D11Device>& dev
     }
 }
 
-// Draw on the game's swap chain and restore the render state before presenting.
 bool drawSettings(IDXGISwapChain* swap, UINT flags) {
     if (flags & DXGI_PRESENT_TEST) return false;
     const auto window = visibleWindow.load(std::memory_order_relaxed);
@@ -623,7 +622,6 @@ void probePresentation() {
 #endif
 }
 
-// Prepare resources on the worker when the device allows it.
 void preparePendingPanel() {
     ComPtr<ID3D11Device> device;
     Menu snapshot;

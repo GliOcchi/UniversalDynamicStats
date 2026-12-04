@@ -42,7 +42,7 @@ struct Snapshot {
 };
 }
 
-std::vector<MenuProvider> discoverMenuProviders() {
+std::vector<MenuProvider> discoverMenuProviders(bool refreshLanguage) {
     std::vector<MenuProvider> result;
     Snapshot snapshot;
     if (snapshot.handle == INVALID_HANDLE_VALUE) return result;
@@ -53,6 +53,11 @@ std::vector<MenuProvider> discoverMenuProviders() {
         if (!suffix || _wcsicmp(suffix, L".asi")) continue;
         Module current(module.szExePath);
         MenuProvider provider;
+        if (current.handle && refreshLanguage) {
+            const auto refresh = reinterpret_cast<void (*)()>(
+                GetProcAddress(current.handle, "AssortedAsiMenuRefreshLanguageV1"));
+            if (refresh) refresh();
+        }
         if (!current.handle || !describe(current.handle, provider.data)) continue;
         if (std::any_of(result.begin(), result.end(), [&](const auto& other) {
             return std::wcscmp(other.data.id, provider.data.id) == 0;

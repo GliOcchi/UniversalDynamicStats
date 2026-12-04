@@ -26,7 +26,6 @@ WeaponQuantity normalizeQuantity(const Scaled& source) noexcept {
 }
 }
 
-// Keep unavailable measurements distinct from a valid zero.
 std::optional<WeaponStats> normalizeWeaponStats(const Snapshot& snapshot) noexcept {
     if (snapshot.state != State::Equipped) return std::nullopt;
 

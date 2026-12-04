@@ -15,7 +15,7 @@ struct MenuProvider {
     std::wstring description;
     std::array<std::wstring, asi_menu::maxToggles> descriptions;
 };
-std::vector<MenuProvider> discoverMenuProviders();
+std::vector<MenuProvider> discoverMenuProviders(bool refreshLanguage = false);
 HMODULE preferredHost(const std::vector<MenuProvider>& providers) noexcept;
 bool saveMenuProvider(const MenuProvider& page, unsigned changed, unsigned values, unsigned hotkey);
 }

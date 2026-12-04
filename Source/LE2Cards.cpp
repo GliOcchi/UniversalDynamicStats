@@ -2,6 +2,7 @@
 #include "ArmorText.hpp"
 #include "EngineView.hpp"
 #include "MenuCards.hpp"
+#include "UdsRussian.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -122,7 +123,6 @@ struct Selection {
     bool slots{};
     bool appearance{};
 };
-// Resolve the active selector before reading any weapon or armor rows.
 Selection active(const View& v,const UGameEngine* e) {
     if (!v.is(e,L"Engine",L"GameEngine",offsetof(UEngine,GamePlayers)+16)) return {};
     auto player=first(e->GamePlayers);
@@ -270,7 +270,6 @@ template<class T> std::optional<T> scalarProperty(const View& v,const ASFXWeapon
     }
     return {};
 }
-// Charged and pellet weapons need their own damage breakdown.
 void shotDamage(const View& v,ASFXWeapon& weapon,const ASFXWeapon& defaults,Values& stats,
         std::optional<float> current,bool round) {
     constexpr auto inventory=L"SFXGameContent_Inventory";
@@ -340,7 +339,7 @@ void readFireMode(const View& v,const ASFXWeapon& weapon,Values& stats) {
     stats.mode=fireMode(weapon.BurstRounds,weapon.BurstRefireTime,weapon.bIsAutomatic);
     if (weapon.BurstRounds>1 && weapon.BurstRefireTime>0) {
         auto duration=number(weapon.BurstRefireTime);
-        if (!duration.empty()) stats.delay=duration+L" s";
+        if (!duration.empty()) stats.delay=duration+L" "+uds_loc::text(L"s");
     }
 }
 Values readValues(const View& v,ASFXWeapon* w,ASFXWeapon* live,unsigned display) {
@@ -633,7 +632,6 @@ void render(Session& s,const View& v,const Selection& sel,int index,float width)
     }
 }
 
-// Drop the old panel binding when the selector changes.
 void tickMenu(Runtime runtime,const UGameEngine* engine,bool enabled,unsigned display) {
     if (!GMalloc || !*GMalloc || !runtime.objects || !runtime.pools) return;
     static ULONGLONG next{};

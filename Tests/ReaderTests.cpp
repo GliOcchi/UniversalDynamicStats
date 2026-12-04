@@ -4,6 +4,8 @@
 #include "WeaponStats.hpp"
 #include "MenuCards.hpp"
 #include "LE2Cards.hpp"
+#else
+#include "LE3AttachmentEffects.hpp"
 #endif
 #include "TargetSDK.hpp"
 #include <deque>
@@ -313,7 +315,65 @@ int main() {
         uds::cards::applyFireTiming(burst,{{600,600},{3.5f,3.5f},.5f,0,3,.4f,2,2,true});
         check(burst.rate==L"131.25" && burst.rateInMagazine==L"300",
             "count burst gaps and full shots from fractional ammo for both rates");
+#else
+        uds::LE3AttachmentEffects mattock;
+        mattock.add(L"sfxgameeffect_weaponmod_stabilitybonus",-.30f);
+        check(std::abs(mattock.scaledValue(3.f,1.f,3.f,mattock.recoil)-2.1f)<.001f &&
+            std::abs(mattock.scaledValue(1.5f,1.f,1.05f,mattock.recoil)-1.05f)<.001f,
+            "Mattock Stability Damper adjusts hip and aim recoil without double-applying to the equipped actor");
+        mattock.add(L"SFXGameEffect_WeaponMod_AccuracyBonus",.15f);
+        mattock.add(L"SFXGameEffect_WeaponMod_CrosshairModifier",.15f);
+        mattock.add(L"SFXGameEffect_WeaponMod_ZoomShakeModifier",-.60f);
+        check(std::abs(mattock.scaledValue(.55f,1.f,.55f,mattock.zoomSpread)-.4675f)<.001f &&
+            std::abs(mattock.recoil+.30f)<.001f && !mattock.penetration.bonus,
+            "scope changes aimed spread independently of recoil; crosshair and camera shake are separate effects");
+        uds::LE3AttachmentEffects secondSlot;
+        secondSlot.add(L"SFXGameEffect_WeaponMod_SpareAmmoBonus",.5f);
+        secondSlot.add(L"SFXGameEffect_WeaponMod_PenetrationBonus",.8f);
+        check(std::trunc(secondSlot.scaledValue(27.5f,1.f,27.5f,secondSlot.reserve))==41.f &&
+            std::abs(secondSlot.penetration.bonus-.8f)<.001f && !secondSlot.recoil,
+            "reserve capacity and projectile penetration remain independent");
+        uds::LE3AttachmentEffects weight;
+        weight.add(L"SFXGameEffect_WeaponMod_ExtraWeight",.5f);
+        check(weight.hasWeightEffect && weight.weightValue(1.f,1.f)==1.5f,
+            "a heavy attachment adds flat weight");
+        weight.add(L"SFXGameEffect_WeaponMod_WeightBonus_Shared",-.30f);
+        check(std::abs(weight.weightValue(1.f,1.f)-1.05f)<.001f,
+            "a DLC lightweight attachment scales after flat weight is added");
+        uds::LE3AttachmentEffects removed;
+        check(removed.scaledValue(3.f,1.f,2.1f,removed.recoil)==3.f,
+            "removing an attachment ignores a stale equipped value");
+        removed.markIncomplete();
+        check(removed.scaledValue(3.f,1.f,2.1f,removed.recoil)==2.1f,
+            "unknown attachment uses the available live value");
+        mattock.markIncomplete();
+        check(std::abs(mattock.scaledValue(3.f,1.f,3.f,mattock.recoil)-2.1f)<.001f,
+            "an unreadable second slot does not suppress the known recoil modifier");
+        uds::PenetrationAttachments carnifex;
+        carnifex.add(.8f);
+        const auto holstered=uds::penetrationDepth(0.f,1.f,1.f,carnifex,std::nullopt);
+        check(holstered && !holstered.approximate && std::abs(holstered.meters-.8f)<.001f,
+            "Carnifex with a saved rank III piercing attachment and no live weapon");
+        uds::PenetrationAttachments attachments;
+        attachments.add(.65f);
+        attachments.add(std::nullopt);
+        attachments.add(0.f);
+        const auto depth=uds::penetrationDepth(0.f,1.f,1.f,attachments,std::nullopt);
+        check(depth && depth.approximate && std::abs(depth.meters-.65f)<.001f,
+            "an unreadable attachment does not hide another attachment's benefit");
+        const auto stale=uds::penetrationDepth(0.f,1.f,1.f,attachments,0.f);
+        check(stale && stale.approximate && std::abs(stale.meters-.65f)<.001f,
+            "an unmodified live weapon does not override the saved attachment");
+        const auto live=uds::penetrationDepth(0.f,1.f,1.f,attachments,.9f);
+        check(live && !live.approximate && std::abs(live.meters-.9f)<.001f,
+            "a live depth can complete the read when it includes the known attachment");
+        const auto stock=uds::penetrationDepth(50.f,1.f,1.f,{},.9f);
+        check(stock && !stock.approximate && stock.meters==.5f,
+            "a complete saved loadout uses innate depth after removing the mod");
+        check(!uds::penetrationDepth(0.f,1.f,1.f,{0.f,false},std::nullopt),
+            "missing attachments do not fabricate positive penetration");
 #endif
         std::cout << "reader, JSON and INI checks passed\n";
     } catch (const std::exception& error) { std::cerr<<error.what()<<'\n'; return 1; }
 }
+

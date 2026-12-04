@@ -10,7 +10,6 @@ Scaled readScaled(const FScaledFloat& s) {
     return {s.X, s.Y, s.Value, s.StaticBonus, s.Level, s.MaxLevel};
 }
 
-// Follow the local player to the equipped weapon, checking each object before use.
 void inspect(Runtime runtime, const UGameEngine* engine, Snapshot& out) {
     if (!runtime.objects || !runtime.pools || !engine) return;
     View v{*static_cast<const TArray<UObject*>*>(runtime.objects),
@@ -58,7 +57,6 @@ void inspect(Runtime runtime, const UGameEngine* engine, Snapshot& out) {
 }
 }
 
-// A stale object can disappear during a level or equipment transition.
 Snapshot capture(Runtime runtime, const void* gameEngine) noexcept {
     Snapshot out{};
     __try { inspect(runtime, static_cast<const UGameEngine*>(gameEngine), out); }
@@ -68,3 +66,4 @@ Snapshot capture(Runtime runtime, const void* gameEngine) noexcept {
     return out;
 }
 }
+

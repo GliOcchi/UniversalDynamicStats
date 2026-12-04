@@ -119,11 +119,12 @@ foreach ($game in $games) {
     Build-SettingsShaders $backend
     $sources=$files | ForEach-Object { "$root/Source/$_.cpp" }
     $objects=$files | ForEach-Object { "$backend/$_.obj" }
+    $readerObjects=$objects | Where-Object { (Split-Path $_ -Leaf) -ne 'SharedMenuSettings.obj' }
     Push-Location $backend
     try {
         & cl @backendFlags "/DSDK_TARGET_LE$game" "/DUDS_SDK=uds_sdk_le$game" "/Duds=uds_le$game" /c @sources "$root/Source/Plugin.cpp" "$root/Tests/ReaderTests.cpp"
         if ($LASTEXITCODE) { throw "LE$game compile failed" }
-        & link /nologo /out:ReaderTests.exe ReaderTests.obj @objects user32.lib gdi32.lib d3d11.lib dxgi.lib
+        & link /nologo /out:ReaderTests.exe ReaderTests.obj @readerObjects user32.lib gdi32.lib d3d11.lib dxgi.lib
         if ($LASTEXITCODE) { throw "LE$game reader test link failed" }
         & ./ReaderTests.exe
         if ($LASTEXITCODE) { throw "LE$game reader tests failed" }

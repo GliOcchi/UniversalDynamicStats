@@ -12,7 +12,6 @@ struct NativeCursorVisibility {
     }
 
     void restore(decltype(&ShowCursor) set = ShowCursor) {
-        // Undo only the visibility increments made by this menu.
         while (increments) {
             set(FALSE);
             --increments;
@@ -111,3 +110,4 @@ bool releaseNativePointer() {
     }
     return !nativePointerWindow.load() && nativePointerCallbacks.load() == 0;
 }
+

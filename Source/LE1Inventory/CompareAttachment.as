@@ -1,9 +1,43 @@
-// Fields shared by the native feed and Enhanced Inventory.
+var udsRussianLabels = {};
+udsRussianLabels["Anti-Thorian Charge"] = "\u041f\u0440\u043e\u0442\u0438\u0432\u043e\u0442\u043e\u0440\u0438\u0430\u043d\u0441\u043a\u0438\u0439 \u0437\u0430\u0440\u044f\u0434";
+udsRussianLabels["Biotic Resistance Bonus"] = "\u0411\u043e\u043d\u0443\u0441 \u0437\u0430\u0449\u0438\u0442\u044b \u043e\u0442 \u0431\u0438\u043e\u0442\u0438\u043a\u0438";
+udsRussianLabels["Blast Radius"] = "\u0420\u0430\u0434\u0438\u0443\u0441 \u0432\u0437\u0440\u044b\u0432\u0430";
+udsRussianLabels["Comparison uses item stats without active character bonuses."] = "\u0421\u0440\u0430\u0432\u043d\u0435\u043d\u0438\u0435 \u0443\u0447\u0438\u0442\u044b\u0432\u0430\u0435\u0442 \u0445\u0430\u0440\u0430\u043a\u0442\u0435\u0440\u0438\u0441\u0442\u0438\u043a\u0438 \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u0430 \u0431\u0435\u0437 \u0430\u043a\u0442\u0438\u0432\u043d\u044b\u0445 \u0431\u043e\u043d\u0443\u0441\u043e\u0432 \u043f\u0435\u0440\u0441\u043e\u043d\u0430\u0436\u0430.";
+udsRussianLabels["Cooldown Debuff Duration"] = "\u0414\u043b\u0438\u0442\u0435\u043b\u044c\u043d\u043e\u0441\u0442\u044c \u043e\u0441\u043b\u0430\u0431\u043b\u0435\u043d\u0438\u044f \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f";
+udsRussianLabels["Damage Duration"] = "\u0414\u043b\u0438\u0442\u0435\u043b\u044c\u043d\u043e\u0441\u0442\u044c \u0443\u0440\u043e\u043d\u0430";
+udsRussianLabels["Damage Over Time"] = "\u041f\u0435\u0440\u0438\u043e\u0434\u0438\u0447\u0435\u0441\u043a\u0438\u0439 \u0443\u0440\u043e\u043d";
+udsRussianLabels["Damage vs. Organics"] = "\u0423\u0440\u043e\u043d \u043e\u0440\u0433\u0430\u043d\u0438\u043a\u0430\u043c";
+udsRussianLabels["Damage vs. Synthetics"] = "\u0423\u0440\u043e\u043d \u0441\u0438\u043d\u0442\u0435\u0442\u0438\u043a\u0430\u043c";
+udsRussianLabels["Debuff Duration"] = "\u0414\u043b\u0438\u0442\u0435\u043b\u044c\u043d\u043e\u0441\u0442\u044c \u043e\u0441\u043b\u0430\u0431\u043b\u0435\u043d\u0438\u044f";
+udsRussianLabels["Hazard Level Bonus"] = "\u0417\u0430\u0449\u0438\u0442\u0430 \u043e\u0442 \u0432\u043d\u0435\u0448. \u0441\u0440\u0435\u0434\u044b";
+udsRussianLabels["Health Regen Bonus"] = "\u0411\u043e\u043d\u0443\u0441 \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0435 \u0437\u0434\u043e\u0440\u043e\u0432\u044c\u044f";
+udsRussianLabels["Installed: "] = "\u0423\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u043e: ";
+udsRussianLabels["Mobile Accuracy"] = "\u0422\u043e\u0447\u043d\u043e\u0441\u0442\u044c \u0432 \u0434\u0432\u0438\u0436\u0435\u043d\u0438\u0438";
+udsRussianLabels["Physics Resistance"] = "\u0424\u0438\u0437. \u0441\u043e\u043f\u0440\u043e\u0442\u0438\u0432\u043b\u0435\u043d\u0438\u0435";
+udsRussianLabels["Power Cooldown Reduction"] = "\u0421\u043e\u043a\u0440\u0430\u0449\u0435\u043d\u0438\u0435 \u0432\u0440\u0435\u043c\u0435\u043d\u0438 \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f";
+udsRussianLabels["Recoil Change"] = "\u0417\u043d\u0430\u0447\u0435\u043d\u0438\u0435 \u043e\u0442\u0434\u0430\u0447\u0438";
+udsRussianLabels["Scanner Level"] = "\u0423\u0440\u043e\u0432\u0435\u043d\u044c \u0441\u043a\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u043d\u0438\u044f";
+udsRussianLabels["Selected: "] = "\u0412\u044b\u0431\u0440\u0430\u043d\u043e: ";
+udsRussianLabels["Shield Bypass"] = "\u041f\u0440\u043e\u0431\u0438\u0442\u0438\u0435 \u0449\u0438\u0442\u0430";
+udsRussianLabels["Shield Recharge Delay"] = "\u0417\u0430\u0434\u0435\u0440\u0436\u043a\u0430 \u043f\u0435\u0440\u0435\u0437\u0430\u0440\u044f\u0434\u043a\u0438 \u0449\u0438\u0442\u0430";
+udsRussianLabels["Smash Damage Bonus"] = "\u0411\u043e\u043d\u0443\u0441 \u043a\u0440\u0443\u0448\u0430\u0449\u0435\u0433\u043e \u0443\u0440\u043e\u043d\u0430";
+udsRussianLabels["Target Cooldown Increase"] = "\u0423\u0432\u0435\u043b\u0438\u0447\u0435\u043d\u0438\u0435 \u0432\u0440\u0435\u043c\u0435\u043d\u0438 \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f \u0446\u0435\u043b\u0438";
+udsRussianLabels["Target Stability Loss"] = "\u041f\u043e\u0442\u0435\u0440\u044f \u0441\u0442\u0430\u0431\u0438\u043b\u044c\u043d\u043e\u0441\u0442\u0438 \u0446\u0435\u043b\u0438";
+udsRussianLabels["Toxic Damage Bonus"] = "\u0411\u043e\u043d\u0443\u0441 \u0442\u043e\u043a\u0441\u0438\u0447\u0435\u0441\u043a\u043e\u0433\u043e \u0443\u0440\u043e\u043d\u0430";
+udsRussianLabels["Toxic Resistance"] = "\u0421\u043e\u043f\u0440\u043e\u0442\u0438\u0432\u043b\u0435\u043d\u0438\u0435 \u0442\u043e\u043a\u0441\u0438\u043d\u0430\u043c";
+udsRussianLabels["Upgrade Effects"] = "\u042d\u0444\u0444\u0435\u043a\u0442 \u0443\u043b\u0443\u0447\u0448\u0435\u043d\u0438\u044f";
+udsRussianLabels["Upgrade Preview"] = "\u041f\u0440\u0435\u0434\u043f\u0440\u043e\u0441\u043c\u043e\u0442\u0440 \u0443\u043b\u0443\u0447\u0448\u0435\u043d\u0438\u044f";
+udsRussianLabels["Weapon Force"] = "\u0421\u0438\u043b\u0430 \u043e\u0440\u0443\u0436\u0438\u044f";
+udsRussianLabels["Weapon Stability"] = "\u0421\u0442\u0430\u0431\u0438\u043b\u044c\u043d\u043e\u0441\u0442\u044c \u043e\u0440\u0443\u0436\u0438\u044f";
 var udsPreviewFields = {w:["dmg","dps","sec","rof","hps","sh","acc"],a:["prot","tech","sh","srr","srd","tox"],g:["dmg","imp","rad"]};
 var udsTargetFields = ["udsSynth","udsOrganic","udsBypass","udsToxic","udsDot","udsTick","udsDotTime","udsStability","udsStabilityTime","udsTargetCooldown","udsTargetCooldownTime"];
 var udsExtraFields = {w:udsTargetFields.concat(["udsImpulse","udsStab","udsRecoil","udsBlast","udsScanner"]),a:["udsDelay","udsResist","udsHeal","udsMobile","udsBiotic","udsPhysics","udsCooldown","udsHazard","udsSmash"],g:udsTargetFields.concat(["udsThorian"])};
 var udsStatLabels = {udsSynth:"Damage vs. Synthetics",udsOrganic:"Damage vs. Organics",udsBypass:"Shield Bypass",udsImpulse:"Weapon Force",udsStab:"Weapon Stability",udsRecoil:"Recoil Change",udsMobile:"Mobile Accuracy",udsBiotic:"Biotic Resistance Bonus",udsPhysics:"Physics Resistance",udsCooldown:"Power Cooldown Reduction",udsHazard:"Hazard Level Bonus",udsSmash:"Smash Damage Bonus",udsScanner:"Scanner Level",udsBlast:"Blast Radius",udsThorian:"Anti-Thorian Charge",udsTargetCooldown:"Target Cooldown Increase",udsTargetCooldownTime:"Cooldown Debuff Duration"};
 var udsStatUnits = {udsHazard:"",udsScanner:"",udsBlast:" m",udsThorian:"",udsTargetCooldownTime:" s"};
+function udsLocalized(label)
+{
+   return _root.udsUseRussian && udsRussianLabels[label] != undefined ? udsRussianLabels[label] : label;
+}
 function udsCopyRecord(record)
 {
    var copy = {};
@@ -17,7 +51,6 @@ function udsArmorResistance(record)
 {
    return record.tox == undefined ? 0 : ei.Stats.shareStopped(record.tox);
 }
-// Equipped armor can carry a second set of wearer-adjusted values.
 function udsWornArmor(record)
 {
    if(record == undefined || record.k != "a" || record.eprot == undefined || String(record.xo).indexOf("1") < 0)
@@ -53,7 +86,7 @@ function udsExtraRow(rows, name, label, source, refSource, hasRef, max, dec, uni
    {
       refValue = 0;
    }
-   rows.push({name:name,label:label,v:value,ref:hasRef ? refValue : undefined,max:Math.max(max,value,refValue),dec:dec,unit:unit,lb:lower,inf:false,udsExtra:true});
+   rows.push({name:name,label:udsLocalized(label),v:value,ref:hasRef ? refValue : undefined,max:Math.max(max,value,refValue),dec:dec,unit:unit,lb:lower,inf:false,udsExtra:true});
 }
 function udsEquipmentRows(rows, record, ref)
 {
@@ -266,7 +299,7 @@ function udsSections(item, record)
    if(candidate != undefined && candidate.udsDetached == "1")
    {
       sections = sections.slice();
-      sections.unshift({head:"Upgrade Preview",text:"Comparison uses item stats without active character bonuses."});
+      sections.unshift({head:udsLocalized("Upgrade Preview"),text:udsLocalized("Comparison uses item stats without active character bonuses.")});
    }
    var installedItem = ei.InvData.equipped;
    var lines = ei.InvModLines;
@@ -284,13 +317,13 @@ function udsSections(item, record)
          var effects = [];
          if(oldEffects != "")
          {
-            effects.push("Installed: " + oldEffects);
+            effects.push(udsLocalized("Installed: ") + oldEffects);
          }
          if(newEffects != "")
          {
-            effects.push("Selected: " + newEffects);
+            effects.push(udsLocalized("Selected: ") + newEffects);
          }
-         sections.unshift({head:"Upgrade Effects",text:effects.join("\n"),sp:true});
+         sections.unshift({head:udsLocalized("Upgrade Effects"),text:effects.join("\n"),sp:true});
       }
    }
    return sections;
@@ -338,5 +371,9 @@ if(ei.InvCard.udsOriginalRows == undefined)
    ei.Config.card = udsCard;
    ei.InvMods.toggle = udsToggle;
    ei.InvData.record = udsRecord;
+}
+if(_root.udsUseRussian == undefined)
+{
+   _root.udsUseRussian = false;
 }
 _root.udsExtraStatsReady = true;

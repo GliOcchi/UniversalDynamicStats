@@ -56,6 +56,11 @@ const globals = vm.createContext({
 });
 vm.runInContext(script, globals);
 assert.equal(root.udsExtraStatsReady, true);
+assert.equal(globals.udsLocalized("Weapon Force"), "Weapon Force");
+root.udsUseRussian = true;
+assert.equal(globals.udsLocalized("Weapon Force"), "Сила оружия");
+assert.equal(globals.udsLocalized("Unknown label"), "Unknown label");
+root.udsUseRussian = false;
 const wrappedRows = card.rowsFor;
 vm.runInContext(script, globals);
 assert.equal(card.rowsFor, wrappedRows);

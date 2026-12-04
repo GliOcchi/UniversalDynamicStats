@@ -1,4 +1,6 @@
+#include "UdsRussian.hpp"
 #include "LE3Cards.hpp"
+#include "LE3AttachmentEffects.hpp"
 #include "Diagnostics.hpp"
 #include "EngineView.hpp"
 #include "MenuCards.hpp"
@@ -206,11 +208,28 @@ struct ClassLookup {
     const wchar_t* loaderName;
     Weak load;
     std::unordered_map<wstring,Weak> results;
-    UClass* find(const View& v,UClass* meta,const wstring& path) {
+    UClass* find(const View& v,UClass* meta,const wstring& path,bool preferLoaded=false) {
         if (path.empty()) return nullptr;
         if (const auto it=results.find(path); it!=results.end()) {
             if (auto value=it->second.get(v)) return static_cast<UClass*>(value);
             results.erase(it);
+        }
+        if (preferLoaded) {
+            const auto dot=path.rfind(L'.');
+            if (dot!=wstring::npos) {
+                const auto package=path.substr(0,dot);
+                const auto name=path.substr(dot+1);
+                for (unsigned i=0;i<v.objects.Count();++i) {
+                    const auto candidate=v.objects.GetData()[i];
+                    Name loadedName{}, loadedPackage{};
+                    if (!candidate || candidate->Class!=meta || !v.name(candidate,loadedName)
+                        || _wcsicmp(loadedName.data(),name.c_str()) || !v.name(candidate->Outer,loadedPackage)
+                        || _wcsicmp(loadedPackage.data(),package.c_str())) continue;
+                    if (results.size()>=128) results.clear();
+                    results[path].set(candidate);
+                    return static_cast<UClass*>(candidate);
+                }
+            }
         }
         if (!load.get(v)) {
             for (unsigned i=0;i<v.objects.Count();++i) {
@@ -304,7 +323,6 @@ struct ShotPattern {
     bool plasma{};
 };
 
-// Read the firing script's pellet or charge pattern when the weapon exposes it.
 ShotPattern shotPattern(const View& v,const ASFXWeapon& weapon) {
     enum FireType : unsigned char { InstantHit=0, Projectile=1, Custom=2 };
     const auto& types=weapon.WeaponFireTypes;
@@ -354,7 +372,7 @@ ShotPattern shotPattern(const View& v,const ASFXWeapon& weapon) {
 }
 
 Values read(const ASFXWeapon& weapon,const ASFXWeapon* live,int rank,float maxRank,const ShotPattern& pattern,unsigned display,
-    const FSFXWeaponUIStats* mods,std::optional<float> addedPenetration) {
+    const FSFXWeaponUIStats* mods,const LE3AttachmentEffects* effects) {
     if (std::isfinite(weapon.MaxLevel) && weapon.MaxLevel>1.f) maxRank=weapon.MaxLevel;
     const float progress=std::clamp((float(rank)-1.f)/std::max(1.f,maxRank-1.f),0.f,1.f);
     const auto configured=[&](const FScaledFloat& v) { return std::lerp(v.X,v.Y,progress); };
@@ -366,9 +384,18 @@ Values read(const ASFXWeapon& weapon,const ASFXWeapon* live,int rank,float maxRa
         auto text=cards::number(value,round);
         return text.empty() ? L"—" : text;
     };
-    const auto num=[&](FScaledFloat ASFXWeapon::*field) { return format(value(field)); };
-    const auto spread=[&](FScaledFloat ASFXWeapon::*low,FScaledFloat ASFXWeapon::*high) {
-        auto text=cards::range(value(low),value(high));
+    const auto attachmentValue=[&](FScaledFloat ASFXWeapon::*field,float adjustment) {
+        const auto& defaults=weapon.*field;
+        const float ranked=configured(defaults);
+        const float raw=live ? (live->*field).Value : ranked*defaults.StaticBonus;
+        return effects ? effects->scaledValue(ranked,defaults.StaticBonus,raw,adjustment) : raw;
+    };
+    const auto degrees=[&](float number) {
+        auto text=cards::number(number);
+        return text.empty() ? L"—" : text+L"°";
+    };
+    const auto spread=[](float low,float high) {
+        auto text=cards::range(low,high);
         return text.empty() ? L"—" : text+L"°";
     };
     Values result;
@@ -395,49 +422,56 @@ Values read(const ASFXWeapon& weapon,const ASFXWeapon* live,int rank,float maxRa
         result.alternateLabel=L"Charged";
         result.alternateDamage=damage(current * *pattern.chargedScale);
     }
-    result.summary[Values::Weight]=format(modified(&ASFXWeapon::EncumbranceWeight,mods ? -mods->Weight : 0.f));
+    const auto& weight=weapon.EncumbranceWeight;
+    result.summary[Values::Weight]=format(effects && effects->hasWeightEffect && effects->complete()
+        ? effects->weightValue(configured(weight),weight.StaticBonus)
+        : modified(&ASFXWeapon::EncumbranceWeight,mods ? -mods->Weight : 0.f));
     const float magazine=modified(&ASFXWeapon::MagSize,mods ? mods->Magazine : 0.f);
-    result.summary[Values::Capacity]=format(mods && (!live || mods->Magazine!=0.f) ? std::trunc(magazine) : magazine,true);
-    // LE3 truncates the stored reserve count in GetMaxSpareAmmo.
-    const float reserve=value(&ASFXWeapon::MaxSpareAmmo);
+    // GetMagazineSize and GetMaxSpareAmmo truncate their scaled counts.
+    result.summary[Values::Capacity]=format(std::trunc(magazine),true);
+    const float reserve=attachmentValue(&ASFXWeapon::MaxSpareAmmo,effects ? effects->reserve : 0.f);
     if (!weapon.bInfiniteAmmo && std::isfinite(reserve) && reserve>=0 && reserve<1000000)
         result.summary[Values::Capacity]+=L" / "+cards::number(std::trunc(reserve),true);
-    result.summary[Values::Rate]=format(modified(&ASFXWeapon::RateOfFire,mods ? mods->FireRate : 0.f),
-        (display & RoundRpm)!=0);
-    if (result.summary[Values::Rate]!=L"—") result.summary[Values::Rate]+=L" RPM";
+    const float rate=modified(&ASFXWeapon::RateOfFire,mods ? mods->FireRate : 0.f);
+    result.summary[Values::Rate]=format(std::isfinite(rate) && rate<=0.f ? 60.f : rate,(display & RoundRpm)!=0);
+    if (result.summary[Values::Rate]!=L"—")
+        result.summary[Values::Rate]+=std::wstring(L" ")+uds_loc::text(L"RPM");
     result.summary[Values::Damage]=result.current;
     // Use the class's accuracy score, before the game's percent normalization.
     const float accuracy=configured(weapon.StatBarAccuracy);
     result.summary[Values::Accuracy]=cards::number(std::isfinite(accuracy) && mods
         ? std::max(0.f,accuracy*(1.f+mods->Accuracy)) : accuracy);
-    if (result.summary[Values::Accuracy].empty() || accuracy<=0)
-        result.summary[Values::Accuracy]=spread(&ASFXWeapon::MinZoomAimError,&ASFXWeapon::MaxZoomAimError);
-    result.hip=spread(&ASFXWeapon::MinAimError,&ASFXWeapon::MaxAimError);
-    result.aim=spread(&ASFXWeapon::MinZoomAimError,&ASFXWeapon::MaxZoomAimError);
-    result.recoil=num(&ASFXWeapon::Recoil)+L"°";
-    result.aimRecoil=num(&ASFXWeapon::ZoomRecoil)+L"°";
-    result.reload=num(&ASFXWeapon::ReloadDuration)+L" s";
-    const float multiplier=(!addedPenetration && live && live->PenetrationBonus.Value>0.f)
-        ? live->PenetrationBonus.Value
-        : configured(weapon.PenetrationBonus)*(weapon.PenetrationBonus.StaticBonus+addedPenetration.value_or(0.f));
-    const float baseDistance=live && !addedPenetration ? live->DistancePenetrated : weapon.DistancePenetrated;
-    const float meters=baseDistance/100.f+multiplier-1.f;
-    if (std::isfinite(meters) && meters>=.005f && meters<=1000.f) {
-        wchar_t display[32]{};
-        swprintf_s(display,L"%.2fm",meters);
-        result.penetration=display;
+    const float zoomSpread=effects ? effects->zoomSpread : 0.f;
+    const float recoil=effects ? effects->recoil : 0.f;
+    result.hip=spread(value(&ASFXWeapon::MinAimError),value(&ASFXWeapon::MaxAimError));
+    result.aim=spread(attachmentValue(&ASFXWeapon::MinZoomAimError,zoomSpread),
+        attachmentValue(&ASFXWeapon::MaxZoomAimError,zoomSpread));
+    if (result.summary[Values::Accuracy].empty() || accuracy<=0) result.summary[Values::Accuracy]=result.aim;
+    result.recoil=degrees(attachmentValue(&ASFXWeapon::Recoil,recoil));
+    result.aimRecoil=degrees(attachmentValue(&ASFXWeapon::ZoomRecoil,recoil));
+    result.reload=format(value(&ASFXWeapon::ReloadDuration));
+    if (result.reload!=L"—") result.reload+=wstring(L" ")+uds_loc::text(L"s");
+    std::optional<float> liveDepth;
+    if (live && live->PenetrationBonus.Value>0.f)
+        liveDepth=live->DistancePenetrated/100.f+live->PenetrationBonus.Value-1.f;
+    const auto depth=penetrationDepth(weapon.DistancePenetrated,configured(weapon.PenetrationBonus),
+        weapon.PenetrationBonus.StaticBonus,effects ? effects->penetration : PenetrationAttachments{},liveDepth);
+    if (depth) {
+        wchar_t text[32]{};
+        swprintf_s(text,L"%ls%.2f%ls",depth.approximate ? L"~" : L"",depth.meters,uds_loc::text(L"m"));
+        result.penetration=text;
     }
     return result;
 }
 
 std::optional<Values> readWeapon(const View& view,UClass* meta,const wstring& key,const APawn* pawn,
-    int rank,float maxRank,unsigned display,const FSFXWeaponUIStats* mods=nullptr,std::optional<float> addedPenetration={}) {
+    int rank,float maxRank,unsigned display,const FSFXWeaponUIStats* mods,const LE3AttachmentEffects* effects) {
     const auto type=weapons.find(view,meta,key);
     const auto cdo=type ? type->ClassDefaultObject : nullptr;
     if (!view.is(cdo,L"SFXGame",L"SFXWeapon",offsetof(ASFXWeapon,StatBarAccuracy)+sizeof(FScaledFloat),true)) return {};
     const auto equipped=pawn ? liveWeapon(view,pawn,type) : nullptr;
     const auto& defaults=*static_cast<const ASFXWeapon*>(cdo);
-    return read(defaults,equipped,rank,maxRank,shotPattern(view,equipped ? *equipped : defaults),display,mods,addedPenetration);
+    return read(defaults,equipped,rank,maxRank,shotPattern(view,equipped ? *equipped : defaults),display,mods,effects);
 }
 
 struct CardText {
@@ -464,19 +498,25 @@ CardText cardText(const Values& v,float width,const wstring& face) {
             +text.substr(split)+L"</font>";
     };
     const int metricSize=width<370.f ? 23 : 27;
+    const auto& rate=v.summary[Values::Rate];
+    const auto unitAt=asi_locale::russian() ? rate.find(L' ') : wstring::npos;
+    const auto rateUnit=unitAt==wstring::npos ? wstring{} : rate.substr(unitAt+1);
+    const auto rateMetric=metric(rate.substr(0,unitAt),L"#F2FAFF",L" ");
+    const auto current=v.current==v.base ? wstring{} :
+        asi_locale::with(uds_loc::text(L"Current {damage}"), L"{damage}", emphasis(v.current,L"#F2FAFF"));
     return {
-        space+row(v.damageLabel,L"FIRE RATE",L"MAG / RESERVES",12,L"#A0D6F5")
-            +row(metric(v.base,L"#68DDFF",L" ×"),metric(v.summary[Values::Rate],L"#F2FAFF",L" RPM"),
+        space+row(uds_loc::text(v.damageLabel),uds_loc::text(L"FIRE RATE"),uds_loc::text(L"MAG / RESERVES"),12,L"#A0D6F5")
+            +row(metric(v.base,L"#68DDFF",L" ×"),rateMetric,
                 metric(v.summary[Values::Capacity],L"#F2FAFF",L" /"),metricSize,L"#EDF8FF")
-            +(v.current!=v.base ? row(L"Current  "+emphasis(v.current,L"#F2FAFF"),L"",L"",13,L"#92D4F6") : wstring{})
-            +(v.alternateLabel ? row(wstring(v.alternateLabel)+L"  "+emphasis(v.alternateDamage,L"#F2FAFF"),
+            +(!current.empty() || !rateUnit.empty() ? row(current,rateUnit,L"",13,L"#92D4F6") : wstring{})
+            +(v.alternateLabel ? row(wstring(uds_loc::text(v.alternateLabel))+L"  "+emphasis(v.alternateDamage,L"#F2FAFF"),
                 L"",L"",12,L"#92D4F6") : wstring{})+space,
-        space+row(L"HANDLING",L"HIP",L"AIM",12,L"#96D7F5")+rowSpace,
-        rowSpace+row(L"SPREAD",emphasis(v.hip,L"#F2FAFF"),emphasis(v.aim,L"#F2FAFF"),14,L"#A0D6F5")+rowSpace,
-        rowSpace+row(L"RECOIL",emphasis(v.recoil,L"#F2FAFF"),emphasis(v.aimRecoil,L"#F2FAFF"),14,L"#A0D6F5")+space,
-        space+row(L"RELOAD  "+emphasis(v.reload,L"#F2FAFF"),
-            L"WEIGHT  "+emphasis(v.summary[Values::Weight],L"#F2FAFF"),
-            v.penetration.empty() ? wstring{} : L"PEN  "+emphasis(v.penetration,L"#F2FAFF"),14,L"#A0D6F5")+space
+        space+row(uds_loc::text(L"HANDLING"),uds_loc::text(L"HIP"),uds_loc::text(L"AIM"),12,L"#96D7F5")+rowSpace,
+        rowSpace+row(uds_loc::text(L"SPREAD"),emphasis(v.hip,L"#F2FAFF"),emphasis(v.aim,L"#F2FAFF"),14,L"#A0D6F5")+rowSpace,
+        rowSpace+row(uds_loc::text(L"RECOIL"),emphasis(v.recoil,L"#F2FAFF"),emphasis(v.aimRecoil,L"#F2FAFF"),14,L"#A0D6F5")+space,
+        space+row(std::wstring(uds_loc::text(L"RELOAD"))+L"  "+emphasis(v.reload,L"#F2FAFF"),
+            std::wstring(uds_loc::text(L"WEIGHT"))+L"  "+emphasis(v.summary[Values::Weight],L"#F2FAFF"),
+            v.penetration.empty() ? wstring{} : std::wstring(uds_loc::text(L"PEN"))+L"  "+emphasis(v.penetration,L"#F2FAFF"),14,L"#A0D6F5")+space
     };
 }
 
@@ -526,7 +566,6 @@ wstring summaryMarkup(const SummaryLabel& label,int size) {
     return html+L"</font></p>";
 }
 
-// Put numeric values beside the game's own labels and bars.
 unsigned writeSummary(const View& view,const Movie& movie,const SummaryLayout& layout,
     std::span<SummaryLabel> labels,std::span<const wstring> values={},std::span<const wstring> equipped={}) {
     constexpr int maxSize=15;
@@ -715,7 +754,7 @@ struct Session {
     std::array<SummaryLabel,Values::Count> labels;
     int row{-2};
     ULONGLONG refresh{};
-    unsigned summary{};
+    unsigned summary{}, display{};
     bool decorated{}, showingInfo{}, compactSummary{};
     float y{missing};
 };
@@ -1007,7 +1046,6 @@ USFXGUIMovie* mwmBenchMovie(const View& view,USFXGUIInteraction& ui) {
     return nullptr;
 }
 
-// Read the workbench's current selection, including the optional mod extension.
 std::optional<BenchState> readBench(const View& view,const UObject* owner,USFXGUIMovie* textureMovie=nullptr) {
     constexpr auto minStock=offsetof(USFXGUIExt_WeaponMods,NumRemainingFramesToMipFadingRestore)+sizeof(int)+sizeof(DWORD);
     if (view.is(owner,L"SFXGame",L"SFXGUIExt_WeaponMods",minStock)) {
@@ -1073,7 +1111,6 @@ std::optional<BenchState> modExtension(const View& view,const USFXGUIMovie* focu
     return state && (focus==state->stats || focus==state->controls) ? state : std::nullopt;
 }
 
-// Fold the selected attachments into the existing weapon UI modifiers.
 FSFXWeaponUIStats modPreview(const USFXWeaponUIDataManager& data,const BenchMods& selected) {
     constexpr float FSFXWeaponUIStats::* fields[]={&FSFXWeaponUIStats::Accuracy,&FSFXWeaponUIStats::Damage,
         &FSFXWeaponUIStats::FireRate,&FSFXWeaponUIStats::Magazine,&FSFXWeaponUIStats::Weight};
@@ -1108,59 +1145,132 @@ struct CurrentAttachments {
 #pragma pack(pop)
 static_assert(sizeof(CurrentAttachments)==0x1c && offsetof(CurrentAttachments,result)==0xc);
 
-std::optional<float> attachmentPenetration(const View& view,USFXWeaponUIDataManager& data,int weaponRow,SFXName hench) {
-    const auto getAttachments=method(view,data.Class,L"SFXWeaponUIDataManager",L"GetCurrentWeaponMods",0x1c);
-    if (!getAttachments || !valid(data.ModUIData,4096)) return {};
+std::optional<std::span<const SFXName>> savedAttachments(const View& view,const UGameEngine* engine,
+    const wstring& weaponPath,SFXName hench) {
+    if (!view.is(engine,L"SFXGame",L"SFXEngine",offsetof(USFXEngine,PlayerWeaponMods)+16)) return {};
+    const auto& sfx=*static_cast<const USFXEngine*>(engine);
+    // The stock loadout reads the player's and squadmates' records from the engine.
+    const auto find=[&](const TArray<FWeaponModSaveRecord>& records) -> std::optional<std::span<const SFXName>> {
+        if (!valid(records,4096)) return {};
+        for (unsigned i=0;i<records.Count();++i) {
+            const auto& record=records.GetData()[i];
+            Name name{};
+            if (!view.name(record.WeaponClassName,name) || _wcsicmp(name.data(),weaponPath.c_str())) continue;
+            const auto& mods=record.WeaponModClassNames;
+            if (!valid(mods,32)) return {};
+            return std::span<const SFXName>(mods.GetData(),mods.Count());
+        }
+        return std::span<const SFXName>{};
+    };
+    Name tag{};
+    if (!view.name(hench,tag)) return {};
+    if (!_wcsicmp(tag.data(),L"None")) return find(sfx.PlayerWeaponMods);
+    if (!valid(sfx.HenchmanRecords,64)) return {};
+    for (unsigned i=0;i<sfx.HenchmanRecords.Count();++i) {
+        const auto& record=sfx.HenchmanRecords.GetData()[i];
+        if (record.Tag==hench) return find(record.WeaponMods);
+    }
+    return {};
+}
+
+void readAttachmentEffects(const View& view,const USFXWeaponUIDataManager& data,
+    const FSFXWeaponModData& mod,LE3AttachmentEffects& result) {
+    const auto path=copy(mod.ClassPath,511);
+    const auto type=attachments.find(view,data.Class->Class,path,true);
+    const auto cdo=type ? type->ClassDefaultObject : nullptr;
+    if (!view.is(cdo,L"SFXGame",L"SFXWeaponMod",offsetof(USFXWeaponMod,GameEffects)+16,true)) {
+        result.markIncomplete();
+        return;
+    }
+    const auto& effects=static_cast<const USFXWeaponMod*>(cdo)->GameEffects;
+    if (!valid(effects,256)) {
+        result.markIncomplete();
+        return;
+    }
+    const int level=std::max(1,mod.Level);
+    for (unsigned i=0;i<effects.Count();++i) {
+        const auto& effect=effects.GetData()[i];
+        if (effect.Level!=level) continue;
+        Name name{};
+        if (view.name(effect.EffectClassName,name)) result.add(name.data(),effect.EffectValue);
+        else result.markIncomplete();
+    }
+}
+
+LE3AttachmentEffects previewAttachmentEffects(const View& view,const USFXWeaponUIDataManager& data,
+    const BenchMods& selected) {
+    LE3AttachmentEffects result;
+    if (!valid(data.ModUIData,4096)) {
+        result.markIncomplete();
+        return result;
+    }
+    for (const int index:selected) {
+        if (index<0 || unsigned(index)>=data.ModUIData.Count()) continue;
+        readAttachmentEffects(view,data,data.ModUIData.GetData()[index],result);
+    }
+    return result;
+}
+
+LE3AttachmentEffects installedAttachmentEffects(const View& view,const UGameEngine* engine,
+    USFXWeaponUIDataManager& data,int weaponRow,const wstring& weaponPath,SFXName hench) {
+    LE3AttachmentEffects result;
+    auto installed=savedAttachments(view,engine,weaponPath,hench);
     CurrentAttachments p{weaponRow,hench,{}};
-    data.ProcessEvent(getAttachments,&p);
-    if (!valid(p.result,32)) return {};
-    if (!p.result.Count()) return 0.f;
-    if (!data.ModUIData.Count()) return {};
-    const auto begin=data.ModUIData.GetData(), end=begin+data.ModUIData.Count();
-    float meters=0.f;
-    for (unsigned i=0;i<p.result.Count();++i) {
-        Name modName{};
-        if (!view.name(p.result.GetData()[i],modName)) return {};
-        const wchar_t* path=modName.data();
-        const size_t pathLength=wcslen(path);
-        const auto rank=std::find_if(begin,end,
-            [&](const FSFXWeaponModData& entry) {
-                return entry.ClassPath.Chars() && entry.ClassPath.Length()==pathLength
-                    && entry.ClassPath.Capacity()>pathLength && !_wcsnicmp(entry.ClassPath.Chars(),path,pathLength);
-            });
-        if (rank==end) return {};
-        const auto type=attachments.find(view,data.Class->Class,path);
-        const auto cdo=type ? type->ClassDefaultObject : nullptr;
-        if (!view.is(cdo,L"SFXGame",L"SFXWeaponMod",offsetof(USFXWeaponMod,GameEffects)+16,true)) return {};
-        const auto& effects=static_cast<const USFXWeaponMod*>(cdo)->GameEffects;
-        if (!valid(effects,256)) return {};
-        const int level=std::max(1,rank->Level);
-        for (unsigned j=0;j<effects.Count();++j) {
-            const auto& effect=effects.GetData()[j];
-            Name effectName{};
-            if (effect.Level==level && std::isfinite(effect.EffectValue) && view.name(effect.EffectClassName,effectName)
-                && !wcscmp(effectName.data(),L"SFXGameEffect_WeaponMod_PenetrationBonus")) meters+=effect.EffectValue;
+    if (!installed) {
+        const auto getAttachments=method(view,data.Class,L"SFXWeaponUIDataManager",L"GetCurrentWeaponMods",0x1c);
+        if (getAttachments) {
+            data.ProcessEvent(getAttachments,&p);
+            if (valid(p.result,32)) installed=std::span<const SFXName>(p.result.GetData(),p.result.Count());
         }
     }
-    return meters;
+    if (!installed) {
+        result.markIncomplete();
+        return result;
+    }
+    if (installed->empty()) return {};
+    if (!valid(data.ModUIData,4096) || !data.ModUIData.Count()) {
+        result.markIncomplete();
+        return result;
+    }
+    const auto begin=data.ModUIData.GetData(), end=begin+data.ModUIData.Count();
+    for (const auto& mod:*installed) {
+        Name path{};
+        if (!view.name(mod,path)) {
+            result.markIncomplete();
+            continue;
+        }
+        if (!_wcsicmp(path.data(),L"None")) continue;
+        const size_t length=wcslen(path.data());
+        const auto match=std::find_if(begin,end,[&](const FSFXWeaponModData& entry) {
+            return entry.ClassPath.Chars() && entry.ClassPath.Length()==length
+                && entry.ClassPath.Capacity()>=length && !_wcsnicmp(entry.ClassPath.Chars(),path.data(),length);
+        });
+        if (match!=end) readAttachmentEffects(view,data,*match,result);
+        else result.markIncomplete();
+    }
+    return result;
 }
 
 std::optional<FSFXWeaponUIStats> installedMods(const View& view,USFXGUI_WeaponSelection& panel,
-    USFXWeaponUIDataManager& data,int weaponRow,std::optional<float>* penetration) {
-    const auto getHench=method(view,panel.Class,L"SFXGUI_WeaponSelection",L"GetCurrentHenchTag",0x8);
-    const auto getMods=method(view,data.Class,L"SFXWeaponUIDataManager",L"GetWeaponModValues",0x20);
-    if (!getHench || !getMods) return {};
-
+    const UGameEngine* engine,USFXWeaponUIDataManager& data,int weaponRow,const wstring& weaponPath,
+    LE3AttachmentEffects& effects) {
     USFXGUI_WeaponSelection_execGetCurrentHenchTag_Parms hench{};
-    panel.ProcessEvent(getHench,&hench);
+    // Player loadouts are always stored on the engine, even before the pawn has a live weapon.
+    if (panel.CurrentPawnID!=-1) {
+        const auto getHench=method(view,panel.Class,L"SFXGUI_WeaponSelection",L"GetCurrentHenchTag",0x8);
+        if (!getHench) return {};
+        panel.ProcessEvent(getHench,&hench);
+    }
     Name tag{};
     if (!view.name(hench.ReturnValue,tag) || (panel.CurrentPawnID!=-1 && !wcscmp(tag.data(),L"None"))) return {};
+    effects=installedAttachmentEffects(view,engine,data,weaponRow,weaponPath,hench.ReturnValue);
+    const auto getMods=method(view,data.Class,L"SFXWeaponUIDataManager",L"GetWeaponModValues",0x20);
+    if (!getMods) return {};
 
     USFXWeaponUIDataManager_execGetWeaponModValues_Parms selected{};
     selected.nWeapIndex=weaponRow;
     selected.nmHench=hench.ReturnValue;
     data.ProcessEvent(getMods,&selected);
-    if (penetration) *penetration=attachmentPenetration(view,data,weaponRow,hench.ReturnValue);
     const auto& mods=selected.ReturnValue;
     if (!std::isfinite(mods.Accuracy) || !std::isfinite(mods.Damage) || !std::isfinite(mods.FireRate)
         || !std::isfinite(mods.Magazine) || !std::isfinite(mods.Weight)) return {};
@@ -1191,18 +1301,20 @@ std::optional<LE3MenuStatus> updateBench(const View& view,const BenchState& exte
     const auto& installed=extension.installed;
     // The bench retains its last valid comparison while a conflicting combination is highlighted.
     const auto selected=extension.validSelection ? extension.chosen : s.row==row && s.stats ? bench.selected : installed;
-    if (s.row!=row || bench.selected!=selected || bench.installed!=installed || now>=s.refresh) {
-        s.row=row; s.refresh=now+240; bench.selected=selected; bench.installed=installed;
+    if (s.row!=row || s.display!=display || bench.selected!=selected || bench.installed!=installed || now>=s.refresh) {
+        s.row=row; s.display=display; s.refresh=now+240; bench.selected=selected; bench.installed=installed;
         s.stats.reset();
         std::optional<Values> equipped;
         if (row>=0 && unsigned(row)<data->WeaponUIData.Count()) {
             const auto& entry=data->WeaponUIData.GetData()[row];
             const auto path=copy(entry.ClassPath,511);
             const auto preview=modPreview(*data,selected);
-            s.stats=readWeapon(view,movie->Class->Class,path,nullptr,entry.Level,data->MaxWeaponLevel,display,&preview);
+            const auto previewEffects=previewAttachmentEffects(view,*data,selected);
+            s.stats=readWeapon(view,movie->Class->Class,path,nullptr,entry.Level,data->MaxWeaponLevel,display,&preview,&previewEffects);
             if (installed!=selected) {
                 const auto baseline=modPreview(*data,installed);
-                equipped=readWeapon(view,movie->Class->Class,path,nullptr,entry.Level,data->MaxWeaponLevel,display,&baseline);
+                const auto baselineEffects=previewAttachmentEffects(view,*data,installed);
+                equipped=readWeapon(view,movie->Class->Class,path,nullptr,entry.Level,data->MaxWeaponLevel,display,&baseline,&baselineEffects);
             }
         }
         s.summary=writeSummary(view,s.movie,layout,s.labels,summaryValues(s.stats),summaryValues(equipped));
@@ -1211,7 +1323,6 @@ std::optional<LE3MenuStatus> updateBench(const View& view,const BenchState& exte
     return s.summary==Values::Count ? Status::WeaponMods : Status::WeaponModsIncomplete;
 }
 
-// Route the focused movie to the matching loadout, bench, store, or armor view.
 LE3MenuStatus update(Runtime runtime,const UGameEngine* engine,bool enabled,unsigned display) {
     using Status=LE3MenuStatus;
     if (!enabled && !armor.summary && !loadout.summary && !bench.panel.summary && loadout.applied.empty() && store.applied.empty())
@@ -1323,8 +1434,8 @@ LE3MenuStatus update(Runtime runtime,const UGameEngine* engine,bool enabled,unsi
     const bool refreshView=(showingInfo!=s.showingInfo);
     s.showingInfo=showingInfo;
     const bool changed=s.row!=row || s.key!=key;
-    if (changed || refreshView || now>=s.refresh) {
-        s.row=row; s.key=key; s.refresh=now+240;
+    if (changed || refreshView || s.display!=display || now>=s.refresh) {
+        s.row=row; s.key=key; s.display=display; s.refresh=now+240;
         if (inStore && !key.empty()) {
             const auto data=static_cast<USFXGUI_Store*>(focus)->WeaponDataManager;
             if (v.is(data,L"SFXGame",L"SFXWeaponUIDataManager",offsetof(USFXWeaponUIDataManager,MaxWeaponLevel)+4)
@@ -1333,7 +1444,7 @@ LE3MenuStatus update(Runtime runtime,const UGameEngine* engine,bool enabled,unsi
                 for (unsigned i=0;i<data->WeaponUIData.Count();++i) {
                     const auto& entry=data->WeaponUIData.GetData()[i];
                     const auto& path=entry.ClassPath;
-                    if (path.Chars() && path.Length()==key.size() && path.Capacity()>path.Length()
+                    if (path.Chars() && path.Length()==key.size() && path.Capacity()>=path.Length()
                         && !_wcsnicmp(path.Chars(),key.c_str(),key.size())) {
                         rank=std::clamp(entry.Level,0,99)+1; // Store displays the level granted by the purchase.
                         break;
@@ -1342,12 +1453,13 @@ LE3MenuStatus update(Runtime runtime,const UGameEngine* engine,bool enabled,unsi
             }
         }
         std::optional<FSFXWeaponUIStats> modifiers;
-        std::optional<float> penetration;
-        if (loadoutData && !key.empty())
-            modifiers=installedMods(v,*static_cast<USFXGUI_WeaponSelection*>(focus),*loadoutData,row,
-                showingInfo ? &penetration : nullptr);
+        LE3AttachmentEffects effects;
+        if (loadoutData && !key.empty()) {
+            effects.markIncomplete();
+            modifiers=installedMods(v,*static_cast<USFXGUI_WeaponSelection*>(focus),engine,*loadoutData,row,key,effects);
+        }
         auto stats=readWeapon(v,focus->Class->Class,key,pawn,rank,maxRank,display,
-            modifiers ? &*modifiers : nullptr,penetration);
+            modifiers ? &*modifiers : nullptr,loadoutData ? &effects : nullptr);
         if (inLoadout && !showingInfo && (stats || s.summary))
             s.summary=writeSummary(v,m,layout,s.labels,summaryValues(stats));
         if (!inLoadout || showingInfo) description(v,s,info,field,clip,stats ? &*stats : nullptr);

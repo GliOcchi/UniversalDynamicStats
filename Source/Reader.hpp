@@ -31,3 +31,4 @@ struct Runtime {
 };
 Snapshot capture(Runtime runtime, const void* gameEngine) noexcept;
 }
+

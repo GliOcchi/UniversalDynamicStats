@@ -1,3 +1,4 @@
+#include "UdsRussian.hpp"
 #include "MenuCards.hpp"
 #include <algorithm>
 #include <cmath>
@@ -31,7 +32,6 @@ wstring fireMode(float rounds, float delay, bool automatic) {
     if (!automatic || (rounds == 1 && timedRefire && delay >= 999.f)) return L"Semi-auto";
     return L"Auto";
 }
-// Derive cadence using the timing model for the weapon's firing mode.
 void applyFireTiming(Values& v, const FireTiming& t) {
     const auto positive = [](float value) { return value>0 && std::isfinite(value); };
     std::array<double,2> shots{};
@@ -77,7 +77,7 @@ void applyFireTiming(Values& v, const FireTiming& t) {
     }
     if (semi && !single) {
         const auto seconds=range(std::min(intervals[0],intervals[1]),std::max(intervals[0],intervals[1]));
-        v.interval=seconds.empty() ? L"—" : seconds+L" s";
+        v.interval=seconds.empty() ? L"—" : seconds+L" "+uds_loc::text(L"s");
         if (hasGate) v.rate=range(60.f/std::max(intervals[0],intervals[1]),
             60.f/std::min(intervals[0],intervals[1]),t.roundRpm);
     }
@@ -85,7 +85,7 @@ void applyFireTiming(Values& v, const FireTiming& t) {
         const auto rpm=range(std::min(cycleRates[0],cycleRates[1]),std::max(cycleRates[0],cycleRates[1]),t.roundRpm);
         if (!rpm.empty()) {
             v.rate=rpm;
-            v.reloadCycle=number(reload)+L" s";
+            v.reloadCycle=number(reload)+L" "+uds_loc::text(L"s");
             v.fireModeOnly=false;
             if (positive(magazineRates[0]) && positive(magazineRates[1]))
                 v.rateInMagazine=range(std::min(magazineRates[0],magazineRates[1]),
@@ -137,11 +137,16 @@ wstring row(std::initializer_list<int> stops, std::initializer_list<wstring> cel
     return s + L"<br></textformat>";
 }
 wstring gap(int size) { return font(L"&nbsp;<br>",size,L"#F5E2CA"); }
+wstring localMode(const wstring& mode) {
+    constexpr std::wstring_view burst = L"-round burst";
+    if (mode.ends_with(burst))
+        return asi_locale::with(uds_loc::text(L"{rounds}-round burst"), L"{rounds}", mode.substr(0, mode.size() - burst.size()));
+    return uds_loc::text(mode.c_str());
+}
 wstring label(wstring s) { return font(s,11,L"#E6B98A",true); }
 wstring val(wstring s, int size = 15) { return font(s,size,L"#FFF1DE",true); }
 wstring angle(const wstring& s) { return s.empty() ? L"—" : s + L"°"; }
 }
-// Fit the weapon card to the width of the game's description field.
 Layout layout(const Values& v,float width,const wstring& original,unsigned display) {
     Layout l{};
     l.width = width;
@@ -179,60 +184,61 @@ Layout layout(const Values& v,float width,const wstring& original,unsigned displ
         l.lore = source;
     }
     const auto hits = v.pellets ? L" ×" + std::to_wstring(*v.pellets) : L"";
-    const auto damageLabel = label(v.charged ? L"CHARGED DAMAGE" : L"BASE DAMAGE");
+    const auto damageLabel = label(v.charged ? uds_loc::text(L"CHARGED DAMAGE") : uds_loc::text(L"BASE DAMAGE"));
     const bool reloadRate = !v.reloadCycle.empty() && (display & ShowReloadRpm);
     const bool inMagazine = !v.rateInMagazine.empty() && (display & ShowMagazineRpm);
     const bool modeOnly = v.fireModeOnly || (!reloadRate && !inMagazine
         && (!v.reloadCycle.empty() || !(display & ShowMagazineRpm)));
     const auto& rate = !reloadRate && inMagazine ? v.rateInMagazine : v.rate;
-    const auto fireLabel = label(modeOnly ? L"FIRE MODE" : reloadRate ? L"WITH RELOAD" :
-        inMagazine ? L"IN MAG" : v.peakRate ? L"MAX FIRE RATE" : L"FIRE RATE");
+    const auto fireLabel = label(modeOnly ? uds_loc::text(L"FIRE MODE") : reloadRate ? uds_loc::text(L"WITH RELOAD") :
+        inMagazine ? uds_loc::text(L"IN MAG") : v.peakRate ? uds_loc::text(L"MAX FIRE RATE") : uds_loc::text(L"FIRE RATE"));
     const int n = rate.size() > 5 || v.damage.size() > 6 || col<110 ? 18 : 25;
     const bool showModeBelow = !modeOnly && (reloadRate || inMagazine || v.peakRate || col<132 || v.mode.size()>12);
     if (!modeOnly && !showModeBelow) {
         l.top = row({col,col+63,2*col},{damageLabel,fireLabel,
-            font(v.mode,9,L"#FFAA63",true),label(L"MAG / RESERVES")});
+            font(localMode(v.mode),9,L"#FFAA63",true),label(uds_loc::text(L"MAG / RESERVES"))});
     } else {
-        l.top = row({col,2*col},{damageLabel,fireLabel,label(L"MAG / RESERVES")});
+        l.top = row({col,2*col},{damageLabel,fireLabel,label(uds_loc::text(L"MAG / RESERVES"))});
     }
     const auto damageSuffix = hits.empty() ? L"" : font(hits,12,L"#E6B98A",true);
-    const auto fireValue = modeOnly ? font(v.mode,14,L"#FFAA63",true) :
-        val(rate,n)+font(L" RPM",10,L"#E6B98A");
+    const auto fireValue = modeOnly ? font(localMode(v.mode),14,L"#FFAA63",true) :
+        val(rate,n)+font((std::wstring(L" ") + uds_loc::text(L"RPM")),10,L"#E6B98A");
     l.top = gap(3) + l.top + row({col,2*col},{font(v.damage,n,L"#FFA052",true)+damageSuffix,
             fireValue,
             val(v.magazine,n) + font(L" / " + (v.reserve.empty()? L"—" : v.reserve),13,L"#E6B98A")});
     const auto current = v.current.empty() ? font(L"&nbsp;",10,L"#BFEBD7") :
-        font(L"Current " + v.current + hits,11,L"#BFEBD7",true);
-    const auto mode = showModeBelow ? font(v.mode,10,L"#FFAA63",true) : font(L"&nbsp;",10,L"#E6B98A");
+        font(asi_locale::with(uds_loc::text(L"Current {damage}"), L"{damage}", v.current) + hits,11,L"#BFEBD7",true);
+    const auto mode = showModeBelow ? font(localMode(v.mode),10,L"#FFAA63",true) : font(L"&nbsp;",10,L"#E6B98A");
     l.top += row({col},{current,mode});
     if (reloadRate && inMagazine) {
-        const auto secondary = font(L"IN MAG ",9,L"#E6B98A",true)
-            + val(v.rateInMagazine,11) + font(L" RPM",9,L"#E6B98A");
+        const auto secondary = font(std::wstring(uds_loc::text(L"IN MAG")) + L" ",9,L"#E6B98A",true)
+            + val(v.rateInMagazine,11) + font((std::wstring(L" ") + uds_loc::text(L"RPM")),9,L"#E6B98A");
         l.top += row({col},{L"&nbsp;",secondary});
     }
     if (!v.uncharged.empty() && col>=112) {
-        l.top += row({col},{font(L"Uncharged " + v.uncharged,10,L"#E6B98A",true)});
+        l.top += row({col},{font(asi_locale::with(uds_loc::text(L"Uncharged {damage}"), L"{damage}", v.uncharged),10,L"#E6B98A",true)});
         if (!v.unchargedCurrent.empty())
-            l.top += row({col},{font(L"Current " + v.unchargedCurrent,10,L"#BFEBD7",true)});
+            l.top += row({col},{font(asi_locale::with(uds_loc::text(L"Current {damage}"), L"{damage}", v.unchargedCurrent),10,L"#BFEBD7",true)});
     }
     if (reloadRate && v.mode==L"Single shot") {
-        l.top += row({col},{L"&nbsp;",font(L"Reload cycle " + v.reloadCycle,9,L"#E6B98A")});
+        l.top += row({col},{L"&nbsp;",font(asi_locale::with(uds_loc::text(L"Reload cycle {time}"), L"{time}", v.reloadCycle),9,L"#E6B98A")});
     } else if (!v.interval.empty()) {
-        l.top += row({col},{L"&nbsp;",font(L"Min. interval " + v.interval,9,L"#E6B98A")});
+        l.top += row({col},{L"&nbsp;",font(asi_locale::with(uds_loc::text(L"Min. interval {time}"), L"{time}", v.interval),9,L"#E6B98A")});
     } else if (!v.delay.empty()) {
-        l.top += row({col},{L"&nbsp;",font(L"Burst delay " + v.delay,9,L"#E6B98A")});
+        l.top += row({col},{L"&nbsp;",font(asi_locale::with(uds_loc::text(L"Burst delay {time}"), L"{time}", v.delay),9,L"#E6B98A")});
     }
     const wchar_t* colors[] = {L"#FFD267",L"#82D5FF",L"#D3A4F0"};
     const int shield = defenseLeft+defenseColumn, barrier = shield+defenseColumn;
     const int barGap = int(defenseColumn*.55f);
-    l.protection = gap(4) + row({defenseLeft,shield,barrier},{font(L"DAMAGE VS.",10,L"#E6B98A",true),
-        font(L"ARMOR",10,colors[0],true),font(L"SHIELDS",10,colors[1],true),font(L"BARRIERS",10,colors[2],true)})
+    l.protection = gap(4) + row({defenseLeft,shield,barrier},{font(uds_loc::text(L"DAMAGE VS."),10,L"#E6B98A",true),
+        font(uds_loc::text(L"ARMOR"),10,colors[0],true),font(uds_loc::text(L"SHIELDS"),10,colors[1],true),font(uds_loc::text(L"BARRIERS"),10,colors[2],true)})
         + row({defenseLeft+barGap,shield+barGap,barrier+barGap},{L"&nbsp;",
-            val(v.defenses[0],11),val(v.defenses[1],11),val(v.defenses[2],11)});
+            val(uds_loc::text(v.defenses[0].c_str()),11),val(uds_loc::text(v.defenses[1].c_str()),11),
+            val(uds_loc::text(v.defenses[2].c_str()),11)});
     const int hip = int(width/3), aim = int(2*width/3);
-    l.handling = gap(4) + row({hip,aim},{font(L"ACCURACY",11,L"#FFA052",true),label(L"HIP"),label(L"AIM")});
-    l.handling += row({hip,aim},{label(L"SPREAD"),val(angle(v.hipSpread),13),val(angle(v.aimSpread),13)});
-    l.handling += row({hip,aim},{label(L"RECOIL"),val(angle(v.hipRecoil),13),val(angle(v.aimRecoil),13)});
+    l.handling = gap(4) + row({hip,aim},{font(uds_loc::text(L"ACCURACY"),11,L"#FFA052",true),label(uds_loc::text(L"HIP")),label(uds_loc::text(L"AIM"))});
+    l.handling += row({hip,aim},{label(uds_loc::text(L"SPREAD")),val(angle(v.hipSpread),13),val(angle(v.aimSpread),13)});
+    l.handling += row({hip,aim},{label(uds_loc::text(L"RECOIL")),val(angle(v.hipRecoil),13),val(angle(v.aimRecoil),13)});
     return l;
 }
 }

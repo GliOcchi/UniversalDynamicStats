@@ -109,7 +109,6 @@ std::atomic<asi_menu::DescribeOptionV1> describeOptionActive{};
 std::atomic<Save> saveActive{};
 #endif
 
-// Check the executable name before dispatching to a game-specific backend.
 bool matchesHostExecutable(SPIGameVersion host) noexcept {
     const wchar_t* expected{};
     switch (host) {
@@ -150,7 +149,6 @@ extern "C" __declspec(dllexport) void SpiSupportDecl(wchar_t** name,wchar_t** au
 }
 SPI_PLUGINSIDE_POSTLOAD
 SPI_PLUGINSIDE_SEQATTACH
-// The loader selects one backend per process.
 SPI_IMPLEMENT_ATTACH {
     SPIGameVersion host{};
 #ifdef UDS_LE2_ATTACH_DIAGNOSTIC

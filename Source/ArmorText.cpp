@@ -44,7 +44,6 @@ bool bonusBlock(wstring_view block) {
 }
 }
 
-// Pull standalone bonus lines ahead of the armor description.
 ArmorDescription splitArmorDescription(std::wstring_view text) {
     std::wstring normalized;
     normalized.reserve(text.size());

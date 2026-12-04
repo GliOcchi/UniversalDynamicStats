@@ -5,7 +5,6 @@
 
 namespace uds {
 constexpr uint64_t unusableFlags = 0x2000000200018200ULL;
-// Read-only access to the game's object and name tables.
 struct View {
     const TArray<UObject*>& objects;
     const SFXNameEntry* const* pools;
