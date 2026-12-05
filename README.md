@@ -55,7 +55,7 @@ Copyright © 2026 GliOcchi. All rights reserved.
 
 The source code is publicly available for reference. Except as permitted by applicable
 law or GitHub's Terms of Service, obtain prior written permission from GliOcchi before
-reposting or redistributing this project's original source code or binaries, or
-publishing modified versions.
+publishing or redistributing this project's original source code, modified forks,
+rebuilds, or binaries.
 
 Third-party components remain subject to their respective licenses.
